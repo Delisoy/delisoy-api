@@ -1,0 +1,139 @@
+openapi: 3.0.3
+info:
+  title: Delisoy API
+  version: 1.0.0
+  description: Backend Express pengganti mock frontend. Base /api
+servers:
+  - url: http://localhost:3001/api
+paths:
+  /categories:
+    get:
+      summary: List categories
+      responses:
+        '200': { description: OK }
+  /products:
+    get:
+      summary: List products
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+  /products/{id}:
+    get:
+      summary: Get product
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '404': { description: Not found }
+  /customization/options:
+    get:
+      summary: Bowl options
+      responses:
+        '200': { description: OK }
+  /cart/validate-item:
+    post:
+      summary: Validate cart item
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, selection]
+              properties:
+                productId: { type: string }
+                quantity: { type: integer }
+                selection: { type: object }
+      responses:
+        '200': { description: OK }
+        '400': { description: Validation error }
+  /cart/quote:
+    post:
+      summary: Cart totals
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                items: { type: array, items: { type: object } }
+                voucher: { type: string }
+                orderType: { type: string, enum: [Pickup, Delivery] }
+      responses:
+        '200': { description: OK }
+        '400': { description: Validation error }
+        '422': { description: Voucher invalid }
+  /orders:
+    get:
+      summary: List orders
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [Confirmed, Preparing, Ready, Completed] } }
+      responses: { '200': { description: OK } }
+    post:
+      summary: Create order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, contact]
+              properties:
+                items: { type: array, items: { type: object } }
+                contact: { type: object }
+                voucher: { type: string }
+                note: { type: string }
+      responses:
+        '201': { description: Created }
+        '400': { description: Validation }
+        '422': { description: Empty bag / voucher }
+  /orders/{id}:
+    get:
+      summary: Get order
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses: { '200': { description: OK }, '404': { description: Not found } }
+  /orders/{id}/status:
+    patch:
+      summary: Advance order status
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action: { type: string, enum: [advance] }
+                status: { type: string, enum: [Confirmed, Preparing, Ready, Completed] }
+      responses: { '200': { description: OK }, '404': { description: Not found }, '409': { description: Conflict } }
+  /cafe:
+    get: { summary: Get cafe, responses: { '200': { description: OK } } }
+  /promotions:
+    get: { summary: Get promotions, responses: { '200': { description: OK } } }
+  /loyalty/summary:
+    get: { summary: Loyalty summary, responses: { '200': { description: OK } } }
+  /rewards:
+    get: { summary: List rewards, responses: { '200': { description: OK } } }
+  /vouchers:
+    get: { summary: List vouchers, responses: { '200': { description: OK } } }
+  /vouchers/validate:
+    post:
+      summary: Validate voucher
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, subtotal]
+              properties:
+                code: { type: string }
+                subtotal: { type: integer }
+      responses: { '200': { description: OK }, '422': { description: Voucher invalid } }
+  /health:
+    get: { summary: Health, responses: { '200': { description: OK } } }
