@@ -18,28 +18,35 @@ Content-Type: application/json
 Error format tunggal:
 
 ```json
-{ "error": { "code": "VALIDATION_ERROR", "message": "Please check topping choices.", "details": [] } }
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Please check your request and try again.",
+    "details": []
+  }
+}
 ```
 
 `code` yang dipakai:
 
-| Code | HTTP | Kapan |
-|---|---|---|
-| `VALIDATION_ERROR` | 400 | Zod/body tidak valid, seleksi item invalid |
-| `NOT_FOUND` | 404 | Produk/order/reward tidak ada |
-| `VOUCHER_INVALID` | 422 | Voucher tidak dikenal / minimum tidak terpenuhi |
-| `EMPTY_BAG` | 422 | `POST /orders` dengan items kosong |
-| `CONFLICT` | 409 | Transisi status order ilegal |
+| Code               | HTTP | Kapan                                                            |
+| ------------------ | ---- | ---------------------------------------------------------------- |
+| `VALIDATION_ERROR` | 400  | Zod/body tidak valid, seleksi item invalid                       |
+| `NOT_FOUND`        | 404  | Produk/order/reward tidak ada                                    |
+| `VOUCHER_INVALID`  | 422  | Voucher tidak dikenal / minimum tidak terpenuhi                  |
+| `EMPTY_BAG`        | 422  | `POST /orders` dengan items kosong                               |
+| `CONFLICT`         | 409  | Transisi status order ilegal                                     |
+| `INTERNAL_ERROR`   | 500  | Kesalahan server tak terduga; detail teknis hanya dicatat di log |
 
 Enum — harus sama persis dengan `src/types/shop.ts`:
 
 ```ts
-Category = 'Soy Milk' | 'Soy Tea' | 'Soy Pudding' | 'Tang Yuan' | 'Toppings'
-OrderType = 'Pickup' | 'Delivery'
-OrderStatus = 'Confirmed' | 'Preparing' | 'Ready' | 'Completed'
-VoucherCode = 'WELCOME10' | 'SOYDAY5'
-Temperature = 'Cold' | 'Warm'
-SelectionKind = 'product' | 'bowl'
+Category = 'Soy Milk' | 'Soy Tea' | 'Soy Pudding' | 'Tang Yuan' | 'Toppings';
+OrderType = 'Pickup' | 'Delivery';
+OrderStatus = 'Confirmed' | 'Preparing' | 'Ready' | 'Completed';
+VoucherCode = 'WELCOME10' | 'SOYDAY5';
+Temperature = 'Cold' | 'Warm';
+SelectionKind = 'product' | 'bowl';
 ```
 
 ## 2. Model
@@ -80,46 +87,47 @@ Disalin dari implementasi frontend agar harga otoritatif di server.
 ### 3.1 Soy Beans — `src/lib/cart.ts:4`
 
 ```ts
-rewardBeans = Math.floor(total / 3000)
+rewardBeans = Math.floor(total / 3000);
 ```
 
 ### 3.2 Cart totals — `src/lib/cart.ts:10-37`
 
 ```ts
-subtotal = sum(item.unitPrice * item.quantity)
-voucher = checkoutVouchers.find(code) // jika voucher === false → tidak ada
-discount = voucher && subtotal >= voucher.minimum
-  ? Math.min(subtotal, voucher.discount)
-  : 0
-packaging = items.length ? 2000 : 0
-tax = Math.round((subtotal - discount + packaging) * 0.1)
-delivery = items.length && orderType === 'Delivery' ? 15000 : 0
-total = subtotal - discount + packaging + tax + delivery
+subtotal = sum(item.unitPrice * item.quantity);
+voucher = checkoutVouchers.find(code); // jika voucher === false → tidak ada
+discount =
+  voucher && subtotal >= voucher.minimum
+    ? Math.min(subtotal, voucher.discount)
+    : 0;
+packaging = items.length ? 2000 : 0;
+tax = Math.round((subtotal - discount + packaging) * 0.1);
+delivery = items.length && orderType === 'Delivery' ? 15000 : 0;
+total = subtotal - discount + packaging + tax + delivery;
 ```
 
 Voucher seed (`src/data/mock/cafe.ts`):
 
-| code | discount | minimum |
-|---|---|---|
-| `WELCOME10` | 10000 | 0 |
-| `SOYDAY5` | 5000 | 30000 |
+| code        | discount | minimum |
+| ----------- | -------- | ------- |
+| `WELCOME10` | 10000    | 0       |
+| `SOYDAY5`   | 5000     | 30000   |
 
 `SOYLOVE` hanya in-store, tidak valid untuk cart/quote/orders.
 
 ### 3.3 Validasi item — `src/lib/customization.ts`
 
-* `quantity` integer 1–99.
-* `kind === 'bowl'` hanya untuk `productId === 'custom-bowl'`; selain itu `productId` harus ada di katalog.
-* Bowl wajib `baseId` (dari `bowlBases`) + `brothId` (dari `broths`) valid. Maks 4 toppings (`MAX_BOWL_TOPPINGS`), tanpa duplikat, semua harus ada di `toppings`.
-* Produk wajib `baseId` valid jika `customization.bases` tidak kosong; jika kosong maka `baseId` harus `undefined`. `brothId` untuk produk harus `undefined`.
-* Topping produk harus subset `product.customization.toppings`, tanpa duplikat.
-* Jika customizable (bowl atau `customization.temperature` ada): `temperature` wajib `Cold|Warm` dan `sweetness` wajib salah satu `[0,25,50,75,100]`. Jika tidak customizable: keduanya harus `undefined`.
-* `note` maks 200 char, di-trim server.
-* Server menghitung `unitPrice` dan `summary`, frontend tidak dipercaya:
-  * bowl: `base.price + broth.price + sum(topping.price)`
-  * produk: `product.price + (base?.price ?? 0) + sum(topping.price)`
-  * `summary = [base?.name, broth?.name, temperature, "{sweetness}% sweetness", ...toppingNames, note].filter(Boolean).join(" · ") || product.description`
-  * `toppings` dinormalisasi terurut (`sort()`).
+- `quantity` integer 1–99.
+- `kind === 'bowl'` hanya untuk `productId === 'custom-bowl'`; selain itu `productId` harus ada di katalog.
+- Bowl wajib `baseId` (dari `bowlBases`) + `brothId` (dari `broths`) valid. Maks 4 toppings (`MAX_BOWL_TOPPINGS`), tanpa duplikat, semua harus ada di `toppings`.
+- Produk wajib `baseId` valid jika `customization.bases` tidak kosong; jika kosong maka `baseId` harus `undefined`. `brothId` untuk produk harus `undefined`.
+- Topping produk harus subset `product.customization.toppings`, tanpa duplikat.
+- Jika customizable (bowl atau `customization.temperature` ada): `temperature` wajib `Cold|Warm` dan `sweetness` wajib salah satu `[0,25,50,75,100]`. Jika tidak customizable: keduanya harus `undefined`.
+- `note` maks 200 char, di-trim server.
+- Server menghitung `unitPrice` dan `summary`, frontend tidak dipercaya:
+  - bowl: `base.price + broth.price + sum(topping.price)`
+  - produk: `product.price + (base?.price ?? 0) + sum(topping.price)`
+  - `summary = [base?.name, broth?.name, temperature, "{sweetness}% sweetness", ...toppingNames, note].filter(Boolean).join(" · ") || product.description`
+  - `toppings` dinormalisasi terurut (`sort()`).
 
 ### 3.4 Validasi checkout — `src/schemas/checkout.ts`
 
@@ -132,11 +140,11 @@ address: trim, max 300; jika Delivery wajib min 10 char
 
 ### 3.5 Order baru — `src/stores/order-demo-store.ts:37-58`
 
-* Tolak jika items kosong (`EMPTY_BAG`).
-* `id = "DL-" + 8 char upper alnum`, `queue` berurutan (`A011`, `A012`, …).
-* `date` = waktu server (ISO).
-* `status = 'Confirmed'`, `total = costs.total`, `rewardBeans = floor(total/3000)`, `rewardsGranted = false`.
-* `contact = "{name} · {phone}"`, `address` hanya untuk Delivery, `note` maks 200 char.
+- Tolak jika items kosong (`EMPTY_BAG`).
+- `id = "DL-" + 8 char upper alnum`, `queue` berurutan (`A011`, `A012`, …).
+- `date` = waktu server (ISO).
+- `status = 'Confirmed'`, `total = costs.total`, `rewardBeans = floor(total/3000)`, `rewardsGranted = false`.
+- `contact = "{name} · {phone}"`, `address` hanya untuk Delivery, `note` maks 200 char.
 
 ### 3.6 Advance status (demo)
 
@@ -175,7 +183,12 @@ Response:
       "image": "/images/products/jasmine-soy-tea.png",
       "badge": "Staff Pick",
       "tag": "Floral Tea",
-      "customization": { "temperature": "Cold", "defaultBase": "jasmine", "bases": [], "toppings": [] }
+      "customization": {
+        "temperature": "Cold",
+        "defaultBase": "jasmine",
+        "bases": [],
+        "toppings": []
+      }
     }
   ],
   "meta": { "total": 1 }
@@ -186,7 +199,7 @@ Response:
 
 Dipakai `/product/[id]`. Return 1 `Product` penuh termasuk `customization`. `custom-bowl` → 404 (bowl hanya lewat `/customization/options` + `/build`).
 
-Error: `{ "error": { "code": "NOT_FOUND", "message": "Product not found." } }`
+Error: `{ "error": { "code": "NOT_FOUND", "message": "The requested resource could not be found.", "details": [] } }`
 
 #### `GET /customization/options`
 
@@ -215,17 +228,39 @@ Request:
 {
   "productId": "jasmine-soy-tea",
   "quantity": 1,
-  "selection": { "kind": "product", "baseId": "jasmine", "temperature": "Cold", "sweetness": 50, "toppings": ["mini"], "note": "" }
+  "selection": {
+    "kind": "product",
+    "baseId": "jasmine",
+    "temperature": "Cold",
+    "sweetness": 50,
+    "toppings": ["mini"],
+    "note": ""
+  }
 }
 ```
 
 Response 200:
 
 ```json
-{ "data": { "name": "Jasmine Soy Milk Tea", "image": "/images/products/jasmine-soy-tea.png", "unitPrice": 30000, "summary": "Jasmine Floral Soy · Cold · 50% sweetness · Mini Tang Yuan", "selection": { "kind": "product", "baseId": "jasmine", "temperature": "Cold", "sweetness": 50, "toppings": ["mini"], "note": "" } } }
+{
+  "data": {
+    "name": "Jasmine Soy Milk Tea",
+    "image": "/images/products/jasmine-soy-tea.png",
+    "unitPrice": 30000,
+    "summary": "Jasmine Floral Soy · Cold · 50% sweetness · Mini Tang Yuan",
+    "selection": {
+      "kind": "product",
+      "baseId": "jasmine",
+      "temperature": "Cold",
+      "sweetness": 50,
+      "toppings": ["mini"],
+      "note": ""
+    }
+  }
+}
 ```
 
-Response 400: `{ "error": { "code": "VALIDATION_ERROR", "message": "Please check your topping choices." } }`
+Response 400: `{ "error": { "code": "VALIDATION_ERROR", "message": "Please check your request and try again.", "details": [] } }`
 
 #### `POST /cart/quote`
 
@@ -235,7 +270,20 @@ Request:
 
 ```json
 {
-  "items": [{ "productId": "jasmine-soy-tea", "quantity": 1, "selection": { "kind": "product", "baseId": "jasmine", "temperature": "Cold", "sweetness": 50, "toppings": ["mini"], "note": "" } }],
+  "items": [
+    {
+      "productId": "jasmine-soy-tea",
+      "quantity": 1,
+      "selection": {
+        "kind": "product",
+        "baseId": "jasmine",
+        "temperature": "Cold",
+        "sweetness": 50,
+        "toppings": ["mini"],
+        "note": ""
+      }
+    }
+  ],
   "voucher": "SOYDAY5",
   "orderType": "Pickup"
 }
@@ -248,8 +296,24 @@ Response:
 ```json
 {
   "data": {
-    "items": [{ "productId": "jasmine-soy-tea", "name": "Jasmine Soy Milk Tea", "unitPrice": 30000, "quantity": 1, "summary": "...", "selection": {} }],
-    "costs": { "subtotal": 30000, "discount": 5000, "packaging": 2000, "tax": 2700, "delivery": 0, "total": 29700 },
+    "items": [
+      {
+        "productId": "jasmine-soy-tea",
+        "name": "Jasmine Soy Milk Tea",
+        "unitPrice": 30000,
+        "quantity": 1,
+        "summary": "...",
+        "selection": {}
+      }
+    ],
+    "costs": {
+      "subtotal": 30000,
+      "discount": 5000,
+      "packaging": 2000,
+      "tax": 2700,
+      "delivery": 0,
+      "total": 29700
+    },
     "activeVoucher": { "code": "SOYDAY5", "discount": 5000 }
   }
 }
@@ -264,7 +328,12 @@ Request:
 ```json
 {
   "items": [{ "productId": "jasmine-soy-tea", "quantity": 1, "selection": {} }],
-  "contact": { "name": "Lin Tan", "phone": "081234567890", "address": "", "orderType": "Pickup" },
+  "contact": {
+    "name": "Lin Tan",
+    "phone": "081234567890",
+    "address": "",
+    "orderType": "Pickup"
+  },
   "voucher": false,
   "note": ""
 }
@@ -277,7 +346,19 @@ Response 201: `{ "data": { "id": "DL-1043", "queue": "A013", "date": "2026-09-19
 Dipakai `/orders`. Urutan terbaru dulu. `status` opsional, salah satu `OrderStatus`.
 
 ```json
-{ "data": [{ "id": "DL-1042", "queue": "A012", "status": "Preparing", "type": "Pickup", "total": 0, "date": "" }], "meta": { "total": 1 } }
+{
+  "data": [
+    {
+      "id": "DL-1042",
+      "queue": "A012",
+      "status": "Preparing",
+      "type": "Pickup",
+      "total": 0,
+      "date": ""
+    }
+  ],
+  "meta": { "total": 1 }
+}
 ```
 
 #### `GET /orders/:id`
@@ -289,7 +370,17 @@ Dipakai `/orders/[id]` + tracking. Return 1 `Order` penuh. 404 jika tidak ada.
 Dipakai Checkout + Profile Help. Seed `src/data/mock/cafe.ts:1-8`.
 
 ```json
-{ "data": { "name": "ION Orchard Teahouse", "shortName": "ION Orchard", "address": "2 Orchard Turn, #B4-38, Singapore", "hours": "10:00–22:00 daily", "pickupTime": "10–15 mins", "deliveryTime": "35–45 mins", "deliveryFee": 15000 } }
+{
+  "data": {
+    "name": "ION Orchard Teahouse",
+    "shortName": "ION Orchard",
+    "address": "2 Orchard Turn, #B4-38, Singapore",
+    "hours": "10:00–22:00 daily",
+    "pickupTime": "10–15 mins",
+    "deliveryTime": "35–45 mins",
+    "deliveryFee": 15000
+  }
+}
 ```
 
 #### `GET /promotions`
@@ -297,7 +388,19 @@ Dipakai Checkout + Profile Help. Seed `src/data/mock/cafe.ts:1-8`.
 Dipakai Home hero + seasonal. Seed `cafe.ts:66-76`.
 
 ```json
-{ "data": { "hero": { "title": "FRESH SOY, MADE DAILY", "subtitle": "Soft comfort, fresh soy, and warm little moments.", "image": "/images/banners/soy-dessert-banner.png" }, "seasonal": { "title": "Jasmine Soy Series", "subtitle": "Tea meets freshly pressed soy, softly." } } }
+{
+  "data": {
+    "hero": {
+      "title": "FRESH SOY, MADE DAILY",
+      "subtitle": "Soft comfort, fresh soy, and warm little moments.",
+      "image": "/images/banners/soy-dessert-banner.png"
+    },
+    "seasonal": {
+      "title": "Jasmine Soy Series",
+      "subtitle": "Tea meets freshly pressed soy, softly."
+    }
+  }
+}
 ```
 
 ### P1 — Loyalty & voucher (Rewards/Club + VoucherPicker)
@@ -305,7 +408,15 @@ Dipakai Home hero + seasonal. Seed `cafe.ts:66-76`.
 #### `GET /loyalty/summary`
 
 ```json
-{ "data": { "beans": 120, "target": 150, "stamps": 6, "stampTarget": 10, "tier": "Silken Tier" } }
+{
+  "data": {
+    "beans": 120,
+    "target": 150,
+    "stamps": 6,
+    "stampTarget": 10,
+    "tier": "Silken Tier"
+  }
+}
 ```
 
 Nanti `beans`/`stamps` dihitung dari order `Completed`.
@@ -315,13 +426,33 @@ Nanti `beans`/`stamps` dihitung dari order `Completed`.
 Seed `cafe.ts:17-32`.
 
 ```json
-{ "data": [{ "id": "pudding", "title": "A little silken comfort", "description": "One complimentary Classic Soy Pudding", "beans": 150, "image": "/images/products/soy-pudding.png" }] }
+{
+  "data": [
+    {
+      "id": "pudding",
+      "title": "A little silken comfort",
+      "description": "One complimentary Classic Soy Pudding",
+      "beans": 150,
+      "image": "/images/products/soy-pudding.png"
+    }
+  ]
+}
 ```
 
 #### `GET /vouchers`
 
 ```json
-{ "data": [{ "code": "WELCOME10", "title": "A warm welcome", "description": "Rp10.000 off your order. One voucher per order.", "discount": 10000, "minimum": 0 }] }
+{
+  "data": [
+    {
+      "code": "WELCOME10",
+      "title": "A warm welcome",
+      "description": "Rp10.000 off your order. One voucher per order.",
+      "discount": 10000,
+      "minimum": 0
+    }
+  ]
+}
 ```
 
 #### `POST /vouchers/validate`
@@ -334,17 +465,17 @@ Khusus demo/admin. Request `{ "action": "advance" }` (atau `{ "status": "Prepari
 
 ### P2 — Nanti (jangan implementasi sekarang kecuali diminta)
 
-* `GET /me`, `PATCH /me` — profil statis `Lin Tan`.
-* `GET/POST /favorites` — sekarang Zustand local.
-* `POST /rewards/:id/redeem` — sekarang hanya dialog in-store.
-* `GET /health` — `{ "data": { "ok": true } }`.
+- `GET /me`, `PATCH /me` — profil statis `Lin Tan`.
+- `GET/POST /favorites` — sekarang Zustand local.
+- `POST /rewards/:id/redeem` — sekarang hanya dialog in-store.
+- `GET /health` — `{ "data": { "ok": true } }`.
 
 ## 5. Seed data acuan
 
-* `src/data/mock/products.ts` — `categories`, `products` (8), `pairings` (2), `bowlBases` (3), `broths` (4), `toppings` (6), `productToppings` (5), `sweetnessOptions`.
-* `src/data/mock/cafe.ts` — `cafe`, `profile`, `club {beans:120, target:150, stamps:6, stampTarget:10}`, `rewards` (2), `checkoutVouchers` (2), `vouchers` (+`SOYLOVE`), `promotions`.
-* `src/data/mock/orders.ts` — 2 order contoh (`DL-1042 Preparing`, `DL-1036 Completed`).
-* Gambar tetap diserve frontend dari `public/images/` — backend hanya mengembalikan path string seperti `/images/products/classic-soy-milk.png`.
+- `src/data/mock/products.ts` — `categories`, `products` (8), `pairings` (2), `bowlBases` (3), `broths` (4), `toppings` (6), `productToppings` (5), `sweetnessOptions`.
+- `src/data/mock/cafe.ts` — `cafe`, `profile`, `club {beans:120, target:150, stamps:6, stampTarget:10}`, `rewards` (2), `checkoutVouchers` (2), `vouchers` (+`SOYLOVE`), `promotions`.
+- `src/data/mock/orders.ts` — 2 order contoh (`DL-1042 Preparing`, `DL-1036 Completed`).
+- Gambar tetap diserve frontend dari `public/images/` — backend hanya mengembalikan path string seperti `/images/products/classic-soy-milk.png`.
 
 ## 6. Struktur Express yang diminta
 

@@ -70,7 +70,12 @@ paths:
     get:
       summary: List orders
       parameters:
-        - { name: status, in: query, schema: { type: string, enum: [Confirmed, Preparing, Ready, Completed] } }
+        - {
+            name: status,
+            in: query,
+            schema:
+              { type: string, enum: [Confirmed, Preparing, Ready, Completed] },
+          }
       responses: { '200': { description: OK } }
     post:
       summary: Create order
@@ -95,7 +100,8 @@ paths:
       summary: Get order
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
-      responses: { '200': { description: OK }, '404': { description: Not found } }
+      responses:
+        { '200': { description: OK }, '404': { description: Not found } }
   /orders/{id}/status:
     patch:
       summary: Advance order status
@@ -109,8 +115,17 @@ paths:
               type: object
               properties:
                 action: { type: string, enum: [advance] }
-                status: { type: string, enum: [Confirmed, Preparing, Ready, Completed] }
-      responses: { '200': { description: OK }, '404': { description: Not found }, '409': { description: Conflict } }
+                status:
+                  {
+                    type: string,
+                    enum: [Confirmed, Preparing, Ready, Completed],
+                  }
+      responses:
+        {
+          '200': { description: OK },
+          '404': { description: Not found },
+          '409': { description: Conflict },
+        }
   /cafe:
     get: { summary: Get cafe, responses: { '200': { description: OK } } }
   /promotions:
@@ -134,6 +149,39 @@ paths:
               properties:
                 code: { type: string }
                 subtotal: { type: integer }
-      responses: { '200': { description: OK }, '422': { description: Voucher invalid } }
+      responses:
+        { '200': { description: OK }, '422': { description: Voucher invalid } }
   /health:
     get: { summary: Health, responses: { '200': { description: OK } } }
+components:
+  schemas:
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              enum:
+                [
+                  VALIDATION_ERROR,
+                  NOT_FOUND,
+                  VOUCHER_INVALID,
+                  EMPTY_BAG,
+                  CONFLICT,
+                  INTERNAL_ERROR,
+                ]
+            message:
+              type: string
+              description: User-facing message in English. Technical exception details are not exposed.
+            details:
+              type: array
+              items: {}
+      example:
+        error:
+          code: VALIDATION_ERROR
+          message: Please check your request and try again.
+          details: []

@@ -1,4 +1,5 @@
-export type Category = 'Soy Milk' | 'Soy Tea' | 'Soy Pudding' | 'Tang Yuan' | 'Toppings';
+export type Category =
+  'Soy Milk' | 'Soy Tea' | 'Soy Pudding' | 'Tang Yuan' | 'Toppings';
 
 export interface Choice {
   id: string;
