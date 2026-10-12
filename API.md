@@ -499,3 +499,13 @@ Script minimal: `npm run dev` (tsx/watch), `npm run build` + `npm start`.
 > Harga integer IDR. Validasi item persis §3.3, biaya persis §3.2, checkout persis §3.4, order baru persis §3.5.
 > Error format `{error:{code,message,details}}`. Sertakan `openapi.yaml`, `npm run dev/build`, dan test smoke untuk `POST /cart/quote` + `POST /orders`.
 > Jangan tambahkan auth/payment.
+
+# Pembaruan PostgreSQL dan akses admin/user
+
+Panduan setup terbaru: [DATABASE.md](DATABASE.md). PostgreSQL wajib; data tidak lagi disimpan dalam memori.
+
+**Perubahan keamanan:** pesanan dan loyalty memerlukan autentikasi. Daftar/detail pesanan user dibatasi pemilik. Perubahan status hanya pada `/api/admin/orders/:id/status`; route user lama dihapus. Semua route `/api/admin` memerlukan peran admin. Middleware login belum terhubung: endpoint terlindungi mengembalikan 401, bukan akses anonim. Informasi akses anonim pada contoh lama di bawah sudah tidak berlaku.
+
+Daftar pesanan menerima `limit` (1–100, default 20), `offset` (0–100000, default 0), dan `status`. Respons `meta` memuat total, limit, offset. Konflik transaksi dapat menghasilkan 409. Kesalahan akses: 401 tanpa identitas, 403 bukan admin, 404 untuk pesanan bukan milik user.
+
+Admin produk: `GET/POST /api/admin/products`, `PUT/DELETE /api/admin/products/:id`. DELETE menonaktifkan produk. Admin pesanan: `GET /api/admin/orders`, `GET /api/admin/orders/:id`, `PATCH /api/admin/orders/:id/status`.

@@ -1,10 +1,4 @@
-import {
-  allProducts,
-  bowlBases,
-  broths,
-  toppings,
-  sweetnessOptions,
-} from '../data/seed';
+import type { Catalog } from '../db/catalog';
 import type { CartDraft, Product, Selection } from '../types/shop';
 
 export const MAX_BOWL_TOPPINGS = 4;
@@ -33,8 +27,13 @@ export function defaultSelection(product?: Product): Selection {
 export function createCartItem(
   productId: string,
   selection: Selection,
+  catalog: Catalog,
   quantity = 1,
 ): CartDraft {
+  const {
+    products: allProducts,
+    customization: { bowlBases, broths, toppings, sweetnessOptions },
+  } = catalog;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99)
     throw new Error('Choose a quantity between 1 and 99.');
   const product = allProducts.find((item) => item.id === productId);

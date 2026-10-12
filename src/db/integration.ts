@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+async function main() {
+  const target = process.env.TEST_DATABASE_URL;
+  assert(
+    target,
+    'TEST_DATABASE_URL required; run migrations and seed on separate test database first.',
+  );
+  const url = new URL(target);
+  assert(
+    /(?:^|[_-])test(?:$|[_-])/i.test(url.pathname.slice(1)),
+    'Test database name must contain separate test segment.',
+  );
+  if (process.env.DATABASE_URL) {
+    const production = new URL(process.env.DATABASE_URL);
+    assert(
+      !(
+        url.hostname === production.hostname &&
+        (url.port || '5432') === (production.port || '5432') &&
+        url.pathname === production.pathname
+      ),
+      'Test database must differ from application database.',
+    );
+  }
+  process.env.DATABASE_URL = target;
+  const { pool, transaction, validateDatabaseConfig } = await import('./pool');
+  const { createOrder, getOrder, listOrders, advanceOrder } =
+    await import('./orders');
+  const { loadCatalog } = await import('./catalog');
+  const { quote } = await import('../lib/checkout');
+  const { createOrderSchema } = await import('../schemas/createOrder');
+  const customer = `test-${randomUUID()}`;
+  const other = `test-${randomUUID()}`;
+  const rolledBack = `test-${randomUUID()}`;
+  try {
+    validateDatabaseConfig();
+    const catalog = await loadCatalog();
+    const product = catalog.products.find((p) => p.id === 'jasmine-soy-tea');
+    assert(product, 'Seed test database first.');
+    const input = createOrderSchema.parse({
+      items: [
+        {
+          productId: product.id,
+          quantity: 1,
+          selection: {
+            kind: 'product',
+            baseId: product.customization.defaultBase,
+            temperature: 'Cold',
+            sweetness: 50,
+            toppings: [],
+            note: '',
+          },
+        },
+      ],
+      contact: {
+        name: 'Integration Test',
+        phone: '081234567890',
+        orderType: 'Pickup',
+        address: '',
+      },
+    });
+    const created = await Promise.all([
+      createOrder(input, customer),
+      createOrder(input, other),
+    ]);
+    assert.equal(new Set(created.map((o) => o.id)).size, 2);
+    assert.equal(new Set(created.map((o) => o.queue)).size, 2);
+    const order = created[0];
+    await assert.rejects(
+      createOrder(
+        {
+          ...input,
+          items: [{ ...input.items[0], productId: 'missing-test-product' }],
+        },
+        customer,
+      ),
+    );
+    assert.equal(
+      (await listOrders({ limit: 20, offset: 0 }, customer)).data.length,
+      1,
+    );
+    assert.equal((await getOrder(order.id, customer)).total, order.total);
+    assert.equal(
+      (await listOrders({ limit: 20, offset: 0 }, customer)).data.length,
+      1,
+    );
+    await assert.rejects(
+      getOrder(order.id, other),
+      (error: any) => error.http === 404,
+    );
+    await assert.rejects(
+      transaction(async (client) => {
+        await client.query('INSERT INTO customers(id) VALUES ($1)', [
+          rolledBack,
+        ]);
+        await client.query(
+          `INSERT INTO orders(id,customer_id,type,contact,subtotal,discount,packaging,tax,delivery,total,reward_beans)
+        VALUES ($1,$2,'Pickup','Rollback test',0,0,0,0,0,0,0)`,
+          [rolledBack, rolledBack],
+        );
+        await client.query(
+          `INSERT INTO order_items(id,order_id,position,product_id,name,summary,unit_price,quantity,selection)
+        VALUES ($1,$2,0,'test','Test','Test',0,0,'{}')`,
+          [randomUUID(), rolledBack],
+        );
+        throw new Error('Forced rollback');
+      }),
+    );
+    assert.equal(
+      (await pool.query('SELECT 1 FROM customers WHERE id=$1', [rolledBack]))
+        .rowCount,
+      0,
+    );
+    assert.equal(
+      (await pool.query('SELECT 1 FROM orders WHERE id=$1', [rolledBack]))
+        .rowCount,
+      0,
+    );
+
+    await transaction(async (client) => {
+      await client.query('UPDATE products SET price=price+1000 WHERE id=$1', [
+        product.id,
+      ]);
+      assert.equal(
+        (await getOrder(order.id, customer, client)).items[0].unitPrice,
+        order.items[0].unitPrice,
+      );
+      const updated = await loadCatalog(client);
+      assert.equal(
+        quote(input.items, false, 'Pickup', updated).items[0].unitPrice,
+        order.items[0].unitPrice + 1000,
+      );
+      await client.query('UPDATE products SET price=price-1000 WHERE id=$1', [
+        product.id,
+      ]);
+    });
+    await advanceOrder(order.id, { status: 'Preparing' });
+    await advanceOrder(order.id, { status: 'Ready' });
+    const results = await Promise.allSettled([
+      advanceOrder(order.id, { status: 'Completed' }),
+      advanceOrder(order.id, { status: 'Completed' }),
+    ]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+    const complete = await getOrder(order.id, customer);
+    assert.equal(complete.status, 'Completed');
+    assert.equal(complete.rewardsGranted, true);
+    const loyalty = await pool.query(
+      'SELECT beans,stamps FROM loyalty WHERE customer_id=$1',
+      [customer],
+    );
+    assert.deepEqual(loyalty.rows[0], { beans: order.rewardBeans, stamps: 1 });
+    await assert.rejects(advanceOrder(order.id, { action: 'advance' }));
+    console.log(
+      'Database checks passed: persistence, ownership, unique queues, rollback, snapshots, catalog changes, reward concurrency.',
+    );
+  } finally {
+    // Cleanup only rows owned by unique identities created by this test; never truncate tables.
+    try {
+      await transaction(async (client) => {
+        const ids = [customer, other, rolledBack];
+        await client.query(
+          'DELETE FROM reward_grants WHERE customer_id = ANY($1::text[])',
+          [ids],
+        );
+        await client.query(
+          'DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE customer_id = ANY($1::text[]))',
+          [ids],
+        );
+        await client.query(
+          'DELETE FROM orders WHERE customer_id = ANY($1::text[])',
+          [ids],
+        );
+        await client.query(
+          'DELETE FROM loyalty WHERE customer_id = ANY($1::text[])',
+          [ids],
+        );
+        await client.query('DELETE FROM customers WHERE id = ANY($1::text[])', [
+          ids,
+        ]);
+      });
+    } finally {
+      await pool.end();
+    }
+  }
+}
+void main().catch(() => {
+  console.error(
+    'Database integration checks failed. Check separate test database setup; database error details withheld.',
+  );
+  process.exitCode = 1;
+});

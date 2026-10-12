@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { cartItemInputSchema } from './cartItem';
 
 export const createOrderSchema = z.object({
-  items: z.array(cartItemInputSchema),
+  items: z.array(cartItemInputSchema).max(50),
   contact: z
     .object({
       name: z.string().trim().min(2, 'Please enter your name.').max(80),

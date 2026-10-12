@@ -1,4 +1,6 @@
 export type ErrorCode =
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
   | 'VALIDATION_ERROR'
   | 'NOT_FOUND'
   | 'VOUCHER_INVALID'
@@ -7,6 +9,8 @@ export type ErrorCode =
   | 'INTERNAL_ERROR';
 
 const messages: Record<ErrorCode, string> = {
+  UNAUTHORIZED: 'Authentication required.',
+  FORBIDDEN: 'Admin access required.',
   VALIDATION_ERROR: 'Please check your request and try again.',
   NOT_FOUND: 'The requested resource could not be found.',
   VOUCHER_INVALID: 'This voucher is invalid or unavailable for this order.',

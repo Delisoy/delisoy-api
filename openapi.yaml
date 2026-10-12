@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Delisoy API
   version: 1.0.0
-  description: Backend Express pengganti mock frontend. Base /api
+  description: Backend PostgreSQL. Base /api. Auth provider pending; protected operations return 401 until verified identity middleware is connected. See DATABASE.md.
 servers:
   - url: http://localhost:3001/api
 paths:
@@ -68,17 +68,32 @@ paths:
         '422': { description: Voucher invalid }
   /orders:
     get:
-      summary: List orders
+      summary: List authenticated user's own orders (401 until auth connected)
       parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 20 },
+          }
+        - {
+            name: offset,
+            in: query,
+            schema: { type: integer, minimum: 0, maximum: 100000, default: 0 },
+          }
         - {
             name: status,
             in: query,
             schema:
               { type: string, enum: [Confirmed, Preparing, Ready, Completed] },
           }
-      responses: { '200': { description: OK } }
+      responses:
+        {
+          '200': { description: Paginated own orders },
+          '400': { description: Invalid query },
+          '401': { description: Authentication required },
+        }
     post:
-      summary: Create order
+      summary: Create order for authenticated user (401 until auth connected)
       requestBody:
         required: true
         content:
@@ -93,18 +108,24 @@ paths:
                 note: { type: string }
       responses:
         '201': { description: Created }
+        '401': { description: Authentication required }
+        '409': { description: Concurrent change; check state before retry }
         '400': { description: Validation }
         '422': { description: Empty bag / voucher }
   /orders/{id}:
     get:
-      summary: Get order
+      summary: Get authenticated user's own order
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
-        { '200': { description: OK }, '404': { description: Not found } }
-  /orders/{id}/status:
+        {
+          '200': { description: OK },
+          '401': { description: Authentication required },
+          '404': { description: Not found or not owned },
+        }
+  /admin/orders/{id}/status:
     patch:
-      summary: Advance order status
+      summary: Advance order status (verified admin only)
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -123,6 +144,8 @@ paths:
       responses:
         {
           '200': { description: OK },
+          '401': { description: Authentication required },
+          '403': { description: Admin required },
           '404': { description: Not found },
           '409': { description: Conflict },
         }
@@ -131,7 +154,15 @@ paths:
   /promotions:
     get: { summary: Get promotions, responses: { '200': { description: OK } } }
   /loyalty/summary:
-    get: { summary: Loyalty summary, responses: { '200': { description: OK } } }
+    get:
+      {
+        summary: Authenticated user's loyalty,
+        responses:
+          {
+            '200': { description: OK },
+            '401': { description: Authentication required },
+          },
+      }
   /rewards:
     get: { summary: List rewards, responses: { '200': { description: OK } } }
   /vouchers:
@@ -153,8 +184,155 @@ paths:
         { '200': { description: OK }, '422': { description: Voucher invalid } }
   /health:
     get: { summary: Health, responses: { '200': { description: OK } } }
+  /ready:
+    get:
+      summary: Database and seed readiness
+      responses:
+        '200': { description: Ready }
+        '503': { description: Database or schema/seed unavailable }
+  /admin/orders:
+    get:
+      summary: List all orders (verified admin only)
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 20 },
+          }
+        - {
+            name: offset,
+            in: query,
+            schema: { type: integer, minimum: 0, maximum: 100000, default: 0 },
+          }
+        - {
+            name: status,
+            in: query,
+            schema:
+              { type: string, enum: [Confirmed, Preparing, Ready, Completed] },
+          }
+      responses:
+        '200': { description: Paginated orders }
+        '400': { description: Invalid query }
+        '401': { description: Authentication required }
+        '403': { description: Admin required }
+  /admin/orders/{id}:
+    get:
+      summary: Get any order (verified admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Order }
+        '401': { description: Authentication required }
+        '403': { description: Admin required }
+        '404': { description: Order not found }
+  /admin/products:
+    get:
+      summary: List active and inactive products (verified admin only)
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 20 },
+          }
+        - {
+            name: offset,
+            in: query,
+            schema: { type: integer, minimum: 0, maximum: 100000, default: 0 },
+          }
+      responses:
+        '200': { description: Product page }
+        '400': { description: Invalid query }
+        '401': { description: Authentication required }
+        '403': { description: Admin required }
+    post:
+      summary: Create product (verified admin only; see DATABASE.md for payload)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminProduct' }
+      responses:
+        '201': { description: Created }
+        '400': { description: Invalid product or category }
+        '401': { description: Authentication required }
+        '403': { description: Admin required }
+        '409': { description: Duplicate product }
+  /admin/products/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Replace product (verified admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminProduct' }
+      responses:
+        '200': { description: Updated }
+        '400': { description: Invalid product or category }
+        '401': { description: Authentication required }
+        '403': { description: Admin required }
+        '404': { description: Product not found }
+    delete:
+      summary: Deactivate product (verified admin only)
+      responses:
+        '204': { description: Deactivated }
+        '401': { description: Authentication required }
+        '403': { description: Admin required }
+        '404': { description: Product not found }
 components:
   schemas:
+    AdminProduct:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, shortName, description, category, price, customization]
+      properties:
+        id:
+          {
+            type: string,
+            maxLength: 100,
+            pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$',
+          }
+        name: { type: string, minLength: 1, maxLength: 160 }
+        shortName: { type: string, minLength: 1, maxLength: 160 }
+        description: { type: string, maxLength: 2000 }
+        category: { type: string, minLength: 1, maxLength: 80 }
+        price: { type: integer, minimum: 0, maximum: 1000000 }
+        image: { type: string, maxLength: 1000 }
+        badge: { type: string, maxLength: 100 }
+        tag: { type: string, maxLength: 100 }
+        active: { type: boolean, default: true }
+        customization:
+          type: object
+          additionalProperties: false
+          required: [bases, toppings]
+          properties:
+            temperature: { type: string, enum: [Cold, Warm] }
+            defaultBase: { type: string }
+            bases:
+              {
+                type: array,
+                maxItems: 100,
+                items: { $ref: '#/components/schemas/Choice' },
+              }
+            toppings:
+              {
+                type: array,
+                maxItems: 100,
+                items: { $ref: '#/components/schemas/Choice' },
+              }
+    Choice:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, price]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 100 }
+        name: { type: string, minLength: 1, maxLength: 160 }
+        description: { type: string, maxLength: 1000 }
+        price: { type: integer, minimum: 0, maximum: 1000000 }
+        image: { type: string, maxLength: 1000 }
+        badge: { type: string, maxLength: 100 }
     ApiError:
       type: object
       required: [error]
@@ -168,6 +346,8 @@ components:
               enum:
                 [
                   VALIDATION_ERROR,
+                  UNAUTHORIZED,
+                  FORBIDDEN,
                   NOT_FOUND,
                   VOUCHER_INVALID,
                   EMPTY_BAG,
