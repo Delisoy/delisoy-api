@@ -7,19 +7,23 @@ import loyaltyRouter from './routes/user/loyalty';
 import adminRouter from './routes/admin';
 import { pool, validateDatabaseConfig } from './db/pool';
 import { AppError, errorBody, errorMessage } from './lib/errors';
+import authRouter, { authenticate, protectOrigin } from './routes/auth';
 
 const app = express();
 app.use(
   cors({
+    credentials: true,
     origin: (process.env.CORS_ORIGINS ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
   }),
 );
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '1mb' }));
+app.use('/api', protectOrigin, authenticate);
 
 const api = express.Router();
+api.use('/auth', authRouter);
 api.use('/', catalogRouter);
 api.use('/cart', cartRouter);
 api.use('/orders', ordersRouter);
@@ -80,6 +84,8 @@ app.use(
       typeof err === 'object' && err !== null && 'status' in err
         ? Number(err.status)
         : 500;
+    if (status === 413)
+      return res.status(413).json(errorBody('VALIDATION_ERROR', 'Request exceeds 1 MB limit.'));
     if (status === 400)
       return res
         .status(400)

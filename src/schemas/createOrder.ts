@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { cartItemInputSchema } from './cartItem';
 
 export const createOrderSchema = z.object({
+  requestKey: z.uuid(),
   items: z.array(cartItemInputSchema).max(50),
   contact: z
     .object({
@@ -14,11 +15,11 @@ export const createOrderSchema = z.object({
           (v) => v.replace(/\D/g, '').length >= 8,
           'Please enter a valid phone number.',
         ),
-      orderType: z.enum(['Pickup', 'Delivery']),
-      address: z.string().trim().max(300),
+       orderType: z.literal('Pickup').default('Pickup'),
+       address: z.string().trim().max(300).default(''),
     })
     .superRefine((val, ctx) => {
-      if (val.orderType === 'Delivery' && val.address.length < 10)
+      if (val.address.length > 300)
         ctx.addIssue({
           code: 'custom',
           path: ['address'],

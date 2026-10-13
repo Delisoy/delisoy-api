@@ -8,8 +8,13 @@ import { requireAdmin, requireUser } from './middleware/auth';
 import * as seed from './data/seed';
 import type { Catalog } from './db/catalog';
 import type { Request, Response } from 'express';
+import { hashPassword, verifyPassword } from './routes/auth';
 
 async function main() {
+  process.env.CORS_ORIGINS='http://localhost:3000';
+  const password=await hashPassword('test-password-123');
+  assert(await verifyPassword('test-password-123',password));
+  assert.equal(await verifyPassword('wrong-password-123',password),false);
   const catalog: Catalog = {
     products: seed.allProducts,
     categories: seed.categories,
@@ -42,6 +47,15 @@ async function main() {
     ),
   );
   const changed = structuredClone(catalog);
+  const soldOut=structuredClone(catalog);
+  soldOut.products.find(p=>p.id===item.productId)!.available=false;
+  assert.throws(()=>quote([item],false,'Pickup',soldOut));
+  const restricted=structuredClone(catalog);
+  restricted.products.find(p=>p.id===item.productId)!.sugarLevels=[0];
+  assert.throws(()=>quote([item],false,'Pickup',restricted));
+  restricted.products.find(p=>p.id===item.productId)!.sugarLevels=[50];
+  restricted.products.find(p=>p.id===item.productId)!.maxToppings=0;
+  assert.throws(()=>quote([item],false,'Pickup',restricted));
   changed.products.find((p) => p.id === item.productId)!.price += 1000;
   assert.equal(
     quote([item], false, 'Pickup', changed).items[0].unitPrice,
@@ -83,9 +97,10 @@ async function main() {
         401,
       );
     assert.equal(
-      (await fetch(`${base}/orders/fake/status`, { method: 'PATCH' })).status,
+      (await fetch(`${base}/orders/fake/status`, { method: 'PATCH',headers:{Origin:'http://localhost:3000'} })).status,
       401,
     );
+    assert.equal((await fetch(`${base}/auth/logout`,{method:'POST',headers:{Origin:'https://attacker.example'}})).status,403);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),

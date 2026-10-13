@@ -20,6 +20,14 @@ export interface Product {
   image?: string;
   badge?: string;
   tag?: string;
+  available?: boolean;
+  imageAlt?: string;
+  sugarLevels?: number[];
+  defaultSugar?: number | null;
+  temperatures?: ('Cold' | 'Warm')[];
+  iceLevels?: string[];
+  defaultIce?: string | null;
+  maxToppings?: number;
   customization: {
     temperature?: 'Cold' | 'Warm';
     defaultBase?: string;
@@ -34,6 +42,7 @@ export interface Selection {
   brothId?: string;
   temperature?: 'Cold' | 'Warm';
   sweetness?: number;
+  ice?: string;
   toppings: string[];
   note: string;
 }
@@ -62,7 +71,7 @@ export interface CostBreakdown {
 
 export type OrderType = 'Pickup' | 'Delivery';
 export type VoucherCode = 'WELCOME10' | 'SOYDAY5';
-export type OrderStatus = 'Confirmed' | 'Preparing' | 'Ready' | 'Completed';
+export type OrderStatus = 'Confirmed' | 'Preparing' | 'Ready' | 'Completed' | 'Cancelled';
 
 export interface Order {
   id: string;
@@ -70,6 +79,11 @@ export interface Order {
   date: string;
   status: OrderStatus;
   type: OrderType;
+  source: 'Preorder' | 'App_Onsite' | 'Cashier';
+  payment: 'Unpaid' | 'Paid';
+  method: 'QRIS' | 'Cash';
+  cancellationReason?: string;
+  purchasedAt: string;
   items: CartItem[];
   total: number;
   contact: string;

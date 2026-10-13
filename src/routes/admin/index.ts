@@ -9,9 +9,11 @@ import {
 } from '../../db/orders';
 import { AppError } from '../../lib/errors';
 import products from './products';
+import operations from './operations';
 
 const r = Router();
 r.use(requireAdmin);
+r.use(operations);
 r.use('/products', products);
 r.get('/orders', async (req, res) => {
   const parsed = orderQuerySchema.safeParse(req.query);

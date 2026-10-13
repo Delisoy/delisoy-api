@@ -34,11 +34,12 @@ export function validateDatabaseConfig() {
 
 export async function transaction<T>(
   work: (client: PoolClient) => Promise<T>,
+  isolation: 'REPEATABLE READ' | 'READ COMMITTED' = 'REPEATABLE READ',
 ): Promise<T> {
   const client = await pool.connect();
   let failed = false;
   try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    await client.query(`BEGIN ISOLATION LEVEL ${isolation}`);
     const result = await work(client);
     await client.query('COMMIT');
     return result;

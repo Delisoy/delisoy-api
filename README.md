@@ -1,0 +1,243 @@
+# Delisoy API
+
+Backend REST API untuk aplikasi Delisoy: katalog produk, customization, kalkulasi cart, pesanan, loyalty, autentikasi, dan pengelolaan admin. Data disimpan di PostgreSQL. Repository ini tidak menyediakan halaman frontend atau halaman login admin.
+
+## Tech stack
+
+| Teknologi     | Kegunaan                                               |
+| ------------- | ------------------------------------------------------ |
+| Node.js 24+   | Runtime backend dan pembacaan `.env` bawaan            |
+| TypeScript    | Bahasa pemrograman                                     |
+| Express 5     | Routing dan middleware HTTP                            |
+| PostgreSQL    | Penyimpanan data aplikasi dan sesi login               |
+| `pg`          | Koneksi PostgreSQL dan transaksi                       |
+| Zod           | Validasi input API                                     |
+| `cors`        | Allowlist origin frontend                              |
+| `node:crypto` | Hash password dengan scrypt dan token sesi             |
+| `tsx`         | Menjalankan TypeScript saat pengembangan dan pengujian |
+| Prettier      | Format kode                                            |
+
+Migrasi memakai file SQL, tanpa ORM. Pengujian memakai `node:assert`, tanpa framework test tambahan.
+
+## Prasyarat
+
+- Node.js versi 24 atau lebih baru dan npm.
+- PostgreSQL terpasang dan berjalan.
+- Akun PostgreSQL dan database aplikasi tersedia.
+
+Panduan ini menggunakan npm karena repository menyediakan `package-lock.json`. Jalankan semua perintah dari root project.
+
+## Setup lokal
+
+### 1. Install dependency
+
+```sh
+npm ci
+```
+
+### 2. Buat database
+
+Jika belum ada, buka Query Tool di pgAdmin atau `psql`, lalu jalankan menggunakan akun PostgreSQL yang mempunyai hak membuat database:
+
+```sql
+CREATE DATABASE delisoy;
+```
+
+Contoh konfigurasi lokal berikut memakai akun `postgres` yang tersedia saat instalasi PostgreSQL. Untuk produksi, gunakan akun aplikasi khusus dengan hak minimum, bukan superuser. Akun yang menjalankan migrasi perlu hak membuat/mengubah tabel.
+
+Backend tidak membuat database, menjalankan migrasi, atau melakukan seed otomatis.
+
+### 3. Siapkan `.env`
+
+Windows PowerShell, jika `.env` belum ada:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+macOS/Linux, jika `.env` belum ada:
+
+```sh
+cp .env.example .env
+```
+
+Jika `.env` sudah ada, edit file tersebut tanpa menimpanya. Isi sesuai komputer Anda:
+
+```dotenv
+DATABASE_URL=postgresql://postgres:GANTI_PASSWORD_POSTGRES@localhost:5432/delisoy
+PORT=3001
+CORS_ORIGINS=http://localhost:3000,http://localhost:3002
+
+ADMIN_EMAIL=admin@delisoy.com
+ADMIN_PASSWORD=GANTI_PASSWORD_ADMIN_MINIMAL_12_KARAKTER
+ADMIN_NAME=Delisoy Admin
+```
+
+| Variabel         | Keterangan                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`   | Koneksi PostgreSQL: `postgresql://USERNAME:PASSWORD@HOST:PORT/NAMA_DATABASE`                           |
+| `PORT`           | Port backend; default `3001`                                                                           |
+| `CORS_ORIGINS`   | Origin frontend yang diizinkan, dipisahkan koma; cocokkan protokol, host, dan port, tanpa `/` di akhir |
+| `ADMIN_EMAIL`    | Email login akun admin yang akan dibuat                                                                |
+| `ADMIN_PASSWORD` | Password admin aplikasi, 12–128 karakter; bukan password PostgreSQL                                    |
+| `ADMIN_NAME`     | Nama tampilan admin; opsional, default `Delisoy Admin`                                                 |
+
+Kode hanya membaca `DATABASE_URL` untuk koneksi aplikasi, bukan variabel `DB_HOST`, `DB_USER`, atau `DB_PASSWORD`. URL-encode karakter khusus pada username/password dalam URL, misalnya `@` menjadi `%40`.
+
+Gunakan `localhost` jika backend berjalan langsung di komputer. Jika backend dan PostgreSQL berada dalam Docker Compose, gunakan nama service PostgreSQL sebagai host. Repository ini belum menyediakan konfigurasi Docker.
+
+Jangan commit `.env`, membagikan password, atau memakai password contoh untuk produksi.
+
+### 4. Periksa koneksi, migrasi, dan seed
+
+```sh
+npm run db:check
+npm run db:migrate
+npm run db:seed
+```
+
+Jalankan berurutan dan hentikan jika ada kegagalan. `db:check` hanya memeriksa koneksi. Migrasi menerapkan file SQL yang belum tercatat, termasuk tabel akun dan sesi. Seed menambahkan data awal yang belum ada tanpa menimpa perubahan admin.
+
+Migrasi mengubah struktur database. Buat backup sebelum menjalankannya pada database berisi data penting. File migrasi berada di `src/db/migrations/`; jalankan dari root project.
+
+### 5. Buat akun admin
+
+Setelah migrasi berhasil dan variabel `ADMIN_*` terisi:
+
+```sh
+npm run admin:create
+```
+
+Script membuat akun admin baru; tidak mengganti akun atau password yang sudah ada. Setelah berhasil, hapus `ADMIN_PASSWORD` dari `.env`. Akun tetap tersimpan di PostgreSQL. Mengubah `ADMIN_*` setelah akun dibuat tidak mengubah akun tersebut.
+
+### 6. Jalankan backend
+
+Pengembangan dengan restart otomatis saat kode berubah:
+
+```sh
+npm run dev
+```
+
+Build dan jalankan hasil kompilasi:
+
+```sh
+npm run build
+npm start
+```
+
+Base URL default:
+
+```text
+http://localhost:3001/api
+```
+
+Periksa lewat browser atau HTTP client:
+
+- `GET /api/health`: proses API merespons.
+- `GET /api/ready`: database, tabel, dan konfigurasi katalog siap.
+
+Respons berhasil:
+
+```json
+{ "data": { "ok": true } }
+```
+
+## Login dan integrasi frontend
+
+Autentikasi memakai cookie session, bukan JWT atau token admin statis.
+
+| Method | Endpoint             | Fungsi                                          |
+| ------ | -------------------- | ----------------------------------------------- |
+| POST   | `/api/auth/register` | Membuat akun user                               |
+| POST   | `/api/auth/login`    | Login user atau admin dengan email dan password |
+| GET    | `/api/auth/me`       | Mengambil akun yang sedang login                |
+| POST   | `/api/auth/logout`   | Mengakhiri sesi                                 |
+
+Contoh login dari frontend dengan origin yang terdaftar di `CORS_ORIGINS`:
+
+```js
+const response = await fetch('http://localhost:3001/api/auth/login', {
+  method: 'POST',
+  credentials: 'include',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    email: 'admin@delisoy.com',
+    password: passwordInput,
+  }),
+});
+
+if (!response.ok) throw new Error(`Login gagal: ${response.status}`);
+const account = await response.json();
+```
+
+`passwordInput` berasal dari form login. Gunakan `credentials: 'include'` untuk request yang memerlukan sesi. Jangan menyimpan password admin dalam source frontend.
+
+Request selain `GET`, `HEAD`, dan `OPTIONS` wajib membawa header `Origin` yang terdaftar, termasuk dari Postman atau curl. Untuk HTTP client, gunakan misalnya `Origin: http://localhost:3000` dan aktifkan penyimpanan cookie.
+
+Endpoint admin menggunakan prefix `/api/admin` dan memerlukan sesi dengan role `admin`. Halaman admin harus disediakan oleh frontend terpisah.
+
+## Perintah pengembangan
+
+| Perintah               | Fungsi                                                        |
+| ---------------------- | ------------------------------------------------------------- |
+| `npm run dev`          | Menjalankan backend dalam mode watch                          |
+| `npm run build`        | Mengompilasi TypeScript ke `dist/`                            |
+| `npm start`            | Menjalankan hasil build                                       |
+| `npm run db:check`     | Memeriksa koneksi PostgreSQL                                  |
+| `npm run db:migrate`   | Menerapkan migrasi SQL                                        |
+| `npm run db:seed`      | Menambahkan data awal                                         |
+| `npm run admin:create` | Membuat akun admin                                            |
+| `npm test`             | Menjalankan smoke test tanpa database                         |
+| `npm run test:db`      | Menjalankan integration test pada database pengujian terpisah |
+| `npm run format:check` | Memeriksa format file                                         |
+| `npm run format`       | Memformat file; mengubah file project                         |
+
+### Pengujian database
+
+Isi variabel opsional berikut di `.env` hanya untuk pengujian:
+
+```dotenv
+TEST_DATABASE_URL=postgresql://postgres:GANTI_PASSWORD_POSTGRES@localhost:5432/delisoy_test
+```
+
+Buat database `delisoy_test`, lalu jalankan migrasi dan seed pada database tersebut terlebih dahulu dengan mengarahkan `DATABASE_URL` ke database test. Setelah selesai, kembalikan `DATABASE_URL` ke database aplikasi sebelum menjalankan aplikasi atau test.
+
+```sh
+npm run test:db
+```
+
+Jangan arahkan `TEST_DATABASE_URL` ke database aplikasi. Nama database harus memuat segmen `test`, misalnya `delisoy_test`. Test tidak menjalankan migrasi/seed otomatis; test membuat dan membersihkan data pengujiannya, tetapi sequence tetap bertambah.
+
+## Struktur project
+
+```text
+src/
+  app.ts             Entry point Express
+  data/              Data awal dan fixture
+  db/                Koneksi, query, migrasi, seed, dan script admin
+  lib/               Kalkulasi dan utilitas bisnis
+  middleware/        Guard akses user/admin
+  routes/            Endpoint autentikasi, user, dan admin
+  schemas/           Validasi input
+  types/             Tipe data aplikasi
+  smoke.ts           Smoke test
+```
+
+## Troubleshooting
+
+- **Koneksi PostgreSQL gagal:** periksa service PostgreSQL, host/port, username/password, database, dan URL-encoding pada `DATABASE_URL`. Jalankan `npm run db:check`.
+- **Startup gagal atau readiness 503:** pastikan migrasi dan seed berhasil pada database yang dipakai aplikasi.
+- **403 `Untrusted request origin.`:** sesuaikan header `Origin` dan `CORS_ORIGINS`.
+- **401 pada endpoint terlindungi:** login dan kirim cookie sesi; pada frontend gunakan `credentials: 'include'`.
+- **403 pada endpoint admin:** pastikan akun yang login mempunyai role `admin`.
+- **Pembuatan admin gagal:** periksa koneksi, migrasi, password 12–128 karakter, dan apakah email sudah terdaftar.
+
+## Dokumentasi lanjutan
+
+- [API.md](API.md): dokumentasi API.
+- [openapi.yaml](openapi.yaml): spesifikasi OpenAPI.
+- [DATABASE.md](DATABASE.md): detail database dan transaksi.
+
+Sebagian dokumentasi lama dapat tertinggal dari kode, khususnya bagian autentikasi di `DATABASE.md` yang masih menyebut autentikasi belum tersedia. Setup dan login pada README ini mengikuti kode saat ini.
+
+Untuk produksi, gunakan HTTPS, `NODE_ENV=production` agar cookie memakai flag `Secure`, akun database terbatas, serta TLS PostgreSQL dengan verifikasi sertifikat. Build saja tidak mengatur environment produksi secara otomatis.

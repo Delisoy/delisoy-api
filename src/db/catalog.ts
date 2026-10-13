@@ -17,6 +17,7 @@ export interface Catalog {
   promotions: typeof promotions;
   rewards: typeof rewards;
   loyaltyRules: { target: number; stampTarget: number; tier: string };
+  event?: { name: string; location: string; date: string; pickup: string; deadline: string; period: string; paymentDeadline?: string; qrisImage?: string; merchantName?: string };
   vouchers: {
     code: string;
     title: string;
@@ -29,7 +30,7 @@ export interface Catalog {
 export const productJson = `jsonb_strip_nulls(jsonb_build_object(
   'id', p.id, 'name', p.name, 'shortName', p.short_name,
   'description', p.description, 'category', p.category, 'price', p.price,
-  'image', p.image, 'badge', p.badge, 'tag', p.tag, 'customization', p.customization))`;
+  'image', p.image, 'badge', p.badge, 'tag', p.tag, 'available', p.available, 'customization', p.customization)) || p.options`;
 
 export async function loadCatalog(
   db: Pool | PoolClient = pool,
@@ -62,5 +63,6 @@ export async function loadCatalog(
     promotions: settings.promotions,
     rewards: settings.rewards,
     loyaltyRules: settings.loyaltyRules,
+    event: settings.event,
   };
 }

@@ -7,8 +7,9 @@ import { quote } from '../lib/checkout';
 import { calculateSoyBeans } from '../lib/pricing';
 import { AppError } from '../lib/errors';
 import type { Order } from '../types/shop';
+import { createHash } from 'node:crypto';
 
-const statusSchema = z.enum(['Confirmed', 'Preparing', 'Ready', 'Completed']);
+const statusSchema = z.enum(['Confirmed', 'Preparing', 'Ready', 'Completed','Cancelled']);
 export const orderQuerySchema = z.object({
   status: statusSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -16,7 +17,8 @@ export const orderQuerySchema = z.object({
 });
 export const statusPatchSchema = z.union([
   z.object({ action: z.literal('advance') }).strict(),
-  z.object({ status: statusSchema }).strict(),
+  z.object({ status: z.enum(['Confirmed','Preparing','Ready','Completed']) }).strict(),
+  z.object({ status: z.literal('Cancelled'), cancellationReason: z.string().trim().min(2).max(200) }).strict(),
 ]);
 
 export async function getOrder(
@@ -40,6 +42,11 @@ export async function getOrder(
     date: o.created_at.toISOString(),
     status: o.status,
     type: o.type,
+    source: o.source,
+    payment: o.payment,
+    method: o.method,
+    cancellationReason: o.cancellation_reason ?? undefined,
+    purchasedAt: o.created_at.toISOString(),
     items: o.items,
     total: o.total,
     contact: o.contact,
@@ -91,10 +98,21 @@ export async function listOrders(
 export async function createOrder(
   input: z.infer<typeof createOrderSchema>,
   owner: string,
+  cashier = false,
 ): Promise<Order> {
   if (!input.items.length) throw new AppError('EMPTY_BAG', 422);
   return transaction(async (client) => {
+    const requestHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${owner}:${input.requestKey}`]);
+    const existing = await client.query('SELECT id,request_hash FROM orders WHERE customer_id=$1 AND request_key=$2',[owner,input.requestKey]);
+    if (existing.rows[0]) {
+      if (existing.rows[0].request_hash !== requestHash) throw new AppError('CONFLICT',409,'Request key already used for another order.');
+      return getOrder(existing.rows[0].id,owner,client);
+    }
     const catalog = await loadCatalog(client);
+    const event = catalog.event;
+    if (!event || !(cashier ? event.period === 'Bazar_Open' : ['Preorder_Open','Bazar_Open'].includes(event.period))) throw new AppError('CONFLICT',409,'Ordering is closed.');
+    if (event.period === 'Preorder_Open' && event.deadline && Date.parse(event.deadline) <= Date.now()) throw new AppError('CONFLICT',409,'Preorder deadline has passed.');
     const { items, costs } = quote(
       input.items,
       input.voucher,
@@ -119,7 +137,7 @@ export async function createOrder(
         owner,
         contact.orderType,
         `${contact.name} · ${contact.phone}`,
-        contact.orderType === 'Delivery' ? contact.address : null,
+        null,
         input.note || null,
         costs.subtotal,
         costs.discount,
@@ -127,9 +145,10 @@ export async function createOrder(
         costs.tax,
         costs.delivery,
         costs.total,
-        calculateSoyBeans(costs.total),
+        cashier ? 0 : calculateSoyBeans(costs.total),
       ],
     );
+    await client.query('UPDATE orders SET source=$2,request_key=$3,request_hash=$4 WHERE id=$1',[id,cashier ? 'Cashier' : event.period === 'Bazar_Open' ? 'App_Onsite' : 'Preorder',input.requestKey,requestHash]);
     for (const [position, item] of items.entries())
       await client.query(
         `INSERT INTO order_items(id,order_id,position,product_id,name,image,summary,unit_price,quantity,selection)
@@ -148,7 +167,7 @@ export async function createOrder(
         ],
       );
     return getOrder(id, owner, client);
-  });
+  }, 'READ COMMITTED');
 }
 
 export async function advanceOrder(
@@ -168,13 +187,17 @@ export async function advanceOrder(
       Ready: 'Completed',
     };
     const target = 'action' in patch ? flow[order.status] : patch.status;
-    if (!target || target !== flow[order.status])
+    const cancel = target === 'Cancelled' && !['Completed','Cancelled'].includes(order.status);
+    if (cancel && (!('cancellationReason' in patch) || !patch.cancellationReason)) throw new AppError('VALIDATION_ERROR',400,'Cancellation reason required.');
+    if (target === 'Completed' && order.payment !== 'Paid') throw new AppError('CONFLICT',409,'Record payment before completing this order.');
+    if (!target || (!cancel && target !== flow[order.status]))
       throw new AppError('CONFLICT', 409, 'Invalid order status transition.');
     await client.query('UPDATE orders SET status = $2 WHERE id = $1', [
       id,
       target,
     ]);
-    if (target === 'Completed') {
+    if (cancel) await client.query('UPDATE orders SET cancellation_reason=$2 WHERE id=$1',[id,'cancellationReason' in patch ? patch.cancellationReason : '']);
+    if (target === 'Completed' && order.source !== 'Cashier') {
       const grant = await client.query(
         `INSERT INTO reward_grants(order_id,customer_id,beans)
         VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING order_id`,

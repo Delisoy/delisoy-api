@@ -39,6 +39,7 @@ async function main() {
     const product = catalog.products.find((p) => p.id === 'jasmine-soy-tea');
     assert(product, 'Seed test database first.');
     const input = createOrderSchema.parse({
+      requestKey:randomUUID(),
       items: [
         {
           productId: product.id,
@@ -67,6 +68,8 @@ async function main() {
     assert.equal(new Set(created.map((o) => o.id)).size, 2);
     assert.equal(new Set(created.map((o) => o.queue)).size, 2);
     const order = created[0];
+    assert.equal((await createOrder(input,customer)).id,order.id);
+    await assert.rejects(createOrder({...input,note:'Changed request'},customer));
     await assert.rejects(
       createOrder(
         {
@@ -137,6 +140,8 @@ async function main() {
     });
     await advanceOrder(order.id, { status: 'Preparing' });
     await advanceOrder(order.id, { status: 'Ready' });
+    await assert.rejects(advanceOrder(order.id,{status:'Completed'}));
+    await pool.query("UPDATE orders SET payment='Paid' WHERE id=$1",[order.id]);
     const results = await Promise.allSettled([
       advanceOrder(order.id, { status: 'Completed' }),
       advanceOrder(order.id, { status: 'Completed' }),

@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { pool } from '../../db/pool';
+import { pool, transaction } from '../../db/pool';
 import { productJson } from '../../db/catalog';
 import { AppError } from '../../lib/errors';
 
-const price = z.number().int().min(0).max(1000000);
+const price = z.number().int().min(0).max(10000000);
 const choice = z
   .object({
     id: z.string().min(1).max(100),
@@ -27,17 +27,24 @@ const productSchema = z
     id: z
       .string()
       .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-      .max(100)
-      .refine((id) => id !== 'custom-bowl'),
+      .max(100),
     name: z.string().trim().min(1).max(160),
     shortName: z.string().trim().min(1).max(160),
     description: z.string().max(2000),
     category: z.string().min(1).max(80),
     price,
-    image: z.string().max(1000).optional(),
+    image: z.string().max(850000).refine(v => /^\/images\/[\w/.-]+$/.test(v) || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v), 'Invalid image.').optional(),
     badge: z.string().max(100).optional(),
     tag: z.string().max(100).optional(),
     active: z.boolean().default(true),
+    available: z.boolean().default(true),
+    imageAlt: z.string().max(160).default(''),
+    sugarLevels: z.array(z.number().int().min(0).max(100)).max(101).optional(),
+    defaultSugar: z.number().int().min(0).max(100).nullable().optional(),
+    temperatures: z.array(z.enum(['Cold','Warm'])).max(2).optional(),
+    iceLevels: z.array(z.enum(['No ice','Less ice','Regular ice','Extra ice'])).max(4).optional(),
+    defaultIce: z.string().nullable().optional(),
+    maxToppings: z.number().int().min(0).max(100).optional(),
     customization: z
       .object({
         temperature: z.enum(['Cold', 'Warm']).optional(),
@@ -51,7 +58,14 @@ const productSchema = z
         'Invalid default base.',
       ),
   })
-  .strict();
+  .strict().superRefine((p,ctx)=>{
+    const fail=(path:string,message:string)=>ctx.addIssue({code:'custom',path:[path],message});
+    for(const key of ['sugarLevels','temperatures','iceLevels'] as const){const values=p[key];if(values&&new Set<string|number>(values).size!==values.length)fail(key,'Duplicate options.');}
+    if(p.sugarLevels && (p.sugarLevels.length ? !p.sugarLevels.includes(p.defaultSugar as number) : p.defaultSugar!=null))fail('defaultSugar','Choose an allowed default sugar.');
+    if(p.temperatures && (p.temperatures.length ? !p.temperatures.includes(p.customization.temperature as 'Cold'|'Warm') : p.customization.temperature!==undefined))fail('temperatures','Choose an allowed default temperature.');
+    if(p.iceLevels?.length && (!p.customization.temperature || p.temperatures && !p.temperatures.includes('Cold') || !p.iceLevels.includes(p.defaultIce as 'No ice')))fail('defaultIce','Ice requires Cold and an allowed default.');
+    if(p.maxToppings!==undefined && p.maxToppings>p.customization.toppings.length)fail('maxToppings','Maximum exceeds available toppings.');
+  });
 
 const r = Router();
 r.get('/', async (req, res) => {
@@ -100,19 +114,24 @@ for (const method of ['post', 'put'] as const) {
       JSON.stringify(p.customization),
       p.active,
     ];
+    await transaction(async client=>{
     const result =
       method === 'post'
-        ? await pool.query(
+        ? await client.query(
             `INSERT INTO products(id,name,short_name,description,category,price,image,badge,tag,customization,active)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
             args,
           )
-        : await pool.query(
+        : await client.query(
             `UPDATE products SET name=$2,short_name=$3,description=$4,category=$5,price=$6,
           image=$7,badge=$8,tag=$9,customization=$10,active=$11 WHERE id=$1`,
             args,
           );
     if (!result.rowCount) throw new AppError('NOT_FOUND', 404);
+    const { imageAlt, sugarLevels, defaultSugar, temperatures, iceLevels, defaultIce, maxToppings } = p;
+    await client.query('UPDATE products SET options=$2,available=$3 WHERE id=$1',[p.id,JSON.stringify({imageAlt,sugarLevels,defaultSugar,temperatures,iceLevels,defaultIce,maxToppings}),p.available]);
+    if(p.id==='custom-bowl')await client.query("UPDATE settings SET value=jsonb_set(jsonb_set(value,'{bowlBases}',$1::jsonb),'{toppings}',$2::jsonb) WHERE key='customization'",[JSON.stringify(p.customization.bases),JSON.stringify(p.customization.toppings)]);
+    });
     res.status(method === 'post' ? 201 : 200).json({ data: p });
   });
 }

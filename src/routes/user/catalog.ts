@@ -5,6 +5,7 @@ import { MAX_BOWL_TOPPINGS } from '../../lib/customization';
 import { voucherValidateSchema } from '../../schemas/voucherValidate';
 
 const r = Router();
+r.get('/event', async (_req,res) => res.json({ data: (await loadCatalog()).event }));
 r.get('/categories', async (_req, res) =>
   res.json({ data: (await loadCatalog()).categories }),
 );
@@ -16,7 +17,6 @@ r.get('/products', async (req, res) => {
     typeof req.query.category === 'string' ? req.query.category : 'All';
   const data = catalog.products.filter(
     (p) =>
-      p.category !== 'Toppings' &&
       (!category || category === 'All' || p.category === category) &&
       (!q || `${p.name} ${p.description}`.toLowerCase().includes(q)),
   );

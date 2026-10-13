@@ -1,5 +1,7 @@
 # Delisoy API — Backend Spec (Express)
 
+> Integrasi bazar terbaru: lihat `../INTEGRATION.md`. Login wajib melalui `/api/auth/register`, `/api/auth/login`, `/api/auth/me`, `/api/auth/logout`. Checkout memerlukan UUID `requestKey`, contact Pickup, dan Origin allowlist. Route baru: `GET /api/event`, `PUT /api/admin/event`, `POST /api/admin/orders` (POS), `PATCH /api/admin/orders/:id/payment` dengan `{method:"QRIS"|"Cash"}`, `GET /api/admin/audit`. Status Cancelled memerlukan cancellationReason. Contoh delivery dan scope tanpa auth di bawah merupakan spesifikasi historis, bukan kontrak checkout terbaru.
+
 Backend pengganti mock frontend. Frontend saat ini memakai
 `src/data/mock/*` + `src/lib/cart.ts` + `src/lib/customization.ts`.
 Backend Express harus menjadi source of truth untuk katalog, harga,
