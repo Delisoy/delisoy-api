@@ -492,14 +492,14 @@ src/
 openapi.yaml (atau API.md ini sebagai lampiran)
 ```
 
-Script minimal: `npm run dev` (tsx/watch), `npm run build` + `npm start`.
+Script minimal: `pnpm run dev` (tsx/watch), `pnpm run build` + `pnpm start`.
 
 ## 7. Prompt tempel ke opencode backend
 
 > Buatkan backend Express + TypeScript + Zod untuk Delisoy sesuai API.md ini.
 > Base `/api`. Seed dari §5. Implementasikan P0 dulu (§4), lalu P1.
 > Harga integer IDR. Validasi item persis §3.3, biaya persis §3.2, checkout persis §3.4, order baru persis §3.5.
-> Error format `{error:{code,message,details}}`. Sertakan `openapi.yaml`, `npm run dev/build`, dan test smoke untuk `POST /cart/quote` + `POST /orders`.
+> Error format `{error:{code,message,details}}`. Sertakan `openapi.yaml`, `pnpm run dev/build`, dan test smoke untuk `POST /cart/quote` + `POST /orders`.
 > Jangan tambahkan auth/payment.
 
 # Pembaruan PostgreSQL dan akses admin/user

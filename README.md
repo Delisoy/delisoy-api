@@ -21,18 +21,18 @@ Migrasi memakai file SQL, tanpa ORM. Pengujian memakai `node:assert`, tanpa fram
 
 ## Prasyarat
 
-- Node.js versi 24 atau lebih baru dan npm.
+- Node.js versi 24 atau lebih baru dan pnpm 12.21.0.
 - PostgreSQL terpasang dan berjalan.
 - Akun PostgreSQL dan database aplikasi tersedia.
 
-Panduan ini menggunakan npm karena repository menyediakan `package-lock.json`. Jalankan semua perintah dari root project.
+Panduan ini menggunakan pnpm 12.21.0. Jalankan semua perintah dari root project. Untuk migrasi awal, jalankan `pnpm import` sebelum menghapus `package-lock.json`; setelah instalasi dan pengujian berhasil, commit `pnpm-lock.yaml` dan hapus lockfile npm.
 
 ## Setup lokal
 
 ### 1. Install dependency
 
 ```sh
-npm ci
+pnpm install --frozen-lockfile
 ```
 
 ### 2. Buat database
@@ -91,9 +91,9 @@ Jangan commit `.env`, membagikan password, atau memakai password contoh untuk pr
 ### 4. Periksa koneksi, migrasi, dan seed
 
 ```sh
-npm run db:check
-npm run db:migrate
-npm run db:seed
+pnpm run db:check
+pnpm run db:migrate
+pnpm run db:seed
 ```
 
 Jalankan berurutan dan hentikan jika ada kegagalan. `db:check` hanya memeriksa koneksi. Migrasi menerapkan file SQL yang belum tercatat, termasuk tabel akun dan sesi. Seed menambahkan data awal yang belum ada tanpa menimpa perubahan admin.
@@ -105,7 +105,7 @@ Migrasi mengubah struktur database. Buat backup sebelum menjalankannya pada data
 Setelah migrasi berhasil dan variabel `ADMIN_*` terisi:
 
 ```sh
-npm run admin:create
+pnpm run admin:create
 ```
 
 Script membuat akun admin baru; tidak mengganti akun atau password yang sudah ada. Setelah berhasil, hapus `ADMIN_PASSWORD` dari `.env`. Akun tetap tersimpan di PostgreSQL. Mengubah `ADMIN_*` setelah akun dibuat tidak mengubah akun tersebut.
@@ -115,14 +115,14 @@ Script membuat akun admin baru; tidak mengganti akun atau password yang sudah ad
 Pengembangan dengan restart otomatis saat kode berubah:
 
 ```sh
-npm run dev
+pnpm run dev
 ```
 
 Build dan jalankan hasil kompilasi:
 
 ```sh
-npm run build
-npm start
+pnpm run build
+pnpm start
 ```
 
 Base URL default:
@@ -180,17 +180,17 @@ Endpoint admin menggunakan prefix `/api/admin` dan memerlukan sesi dengan role `
 
 | Perintah               | Fungsi                                                        |
 | ---------------------- | ------------------------------------------------------------- |
-| `npm run dev`          | Menjalankan backend dalam mode watch                          |
-| `npm run build`        | Mengompilasi TypeScript ke `dist/`                            |
-| `npm start`            | Menjalankan hasil build                                       |
-| `npm run db:check`     | Memeriksa koneksi PostgreSQL                                  |
-| `npm run db:migrate`   | Menerapkan migrasi SQL                                        |
-| `npm run db:seed`      | Menambahkan data awal                                         |
-| `npm run admin:create` | Membuat akun admin                                            |
-| `npm test`             | Menjalankan smoke test tanpa database                         |
-| `npm run test:db`      | Menjalankan integration test pada database pengujian terpisah |
-| `npm run format:check` | Memeriksa format file                                         |
-| `npm run format`       | Memformat file; mengubah file project                         |
+| `pnpm run dev`          | Menjalankan backend dalam mode watch                          |
+| `pnpm run build`        | Mengompilasi TypeScript ke `dist/`                            |
+| `pnpm start`            | Menjalankan hasil build                                       |
+| `pnpm run db:check`     | Memeriksa koneksi PostgreSQL                                  |
+| `pnpm run db:migrate`   | Menerapkan migrasi SQL                                        |
+| `pnpm run db:seed`      | Menambahkan data awal                                         |
+| `pnpm run admin:create` | Membuat akun admin                                            |
+| `pnpm run test`         | Menjalankan smoke test tanpa database                         |
+| `pnpm run test:db`      | Menjalankan integration test pada database pengujian terpisah |
+| `pnpm run format:check` | Memeriksa format file                                         |
+| `pnpm run format`       | Memformat file; mengubah file project                         |
 
 ### Pengujian database
 
@@ -203,7 +203,7 @@ TEST_DATABASE_URL=postgresql://postgres:GANTI_PASSWORD_POSTGRES@localhost:5432/d
 Buat database `delisoy_test`, lalu jalankan migrasi dan seed pada database tersebut terlebih dahulu dengan mengarahkan `DATABASE_URL` ke database test. Setelah selesai, kembalikan `DATABASE_URL` ke database aplikasi sebelum menjalankan aplikasi atau test.
 
 ```sh
-npm run test:db
+pnpm run test:db
 ```
 
 Jangan arahkan `TEST_DATABASE_URL` ke database aplikasi. Nama database harus memuat segmen `test`, misalnya `delisoy_test`. Test tidak menjalankan migrasi/seed otomatis; test membuat dan membersihkan data pengujiannya, tetapi sequence tetap bertambah.
@@ -225,7 +225,7 @@ src/
 
 ## Troubleshooting
 
-- **Koneksi PostgreSQL gagal:** periksa service PostgreSQL, host/port, username/password, database, dan URL-encoding pada `DATABASE_URL`. Jalankan `npm run db:check`.
+- **Koneksi PostgreSQL gagal:** periksa service PostgreSQL, host/port, username/password, database, dan URL-encoding pada `DATABASE_URL`. Jalankan `pnpm run db:check`.
 - **Startup gagal atau readiness 503:** pastikan migrasi dan seed berhasil pada database yang dipakai aplikasi.
 - **403 `Untrusted request origin.`:** sesuaikan header `Origin` dan `CORS_ORIGINS`.
 - **401 pada endpoint terlindungi:** login dan kirim cookie sesi; pada frontend gunakan `credentials: 'include'`.

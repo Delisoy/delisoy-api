@@ -6,19 +6,19 @@ Database, akun, hak akses, migrasi, dan seed dijalankan pemilik project. Backend
 
 ## Prasyarat
 
-- Node.js 24 atau lebih baru, npm, PostgreSQL berjalan.
+- Node.js 24 atau lebih baru, pnpm 12.21.0, PostgreSQL berjalan.
 - Database aplikasi dan akun koneksi sudah dibuat sendiri.
 - Akun runtime bukan superuser. Berikan hak minimum pada schema/tabel/sequence aplikasi.
 - Akun yang menjalankan migrasi membutuhkan hak DDL pada schema target. Gunakan akun migrasi terpisah bila runtime hanya diberi DML.
 
 ## Setup lokal
 
-1. Jalankan `npm install`.
+1. Jalankan `pnpm install`.
 2. Salin `.env.example` menjadi `.env`, lalu isi `DATABASE_URL` dan `CORS_ORIGINS` sesuai komputer Anda. URL-encode karakter khusus username/password. Jangan commit `.env` atau membagikan password.
-3. Jalankan `npm run db:check` untuk memeriksa koneksi saja. Tidak mengubah data.
-4. Tinjau `src/db/migrations/001_initial.sql`. Jalankan `npm run db:migrate` sendiri setelah siap. Jalankan dari root repository; file SQL tidak disalin oleh TypeScript ke `dist/`.
-5. Tinjau seed, lalu jalankan `npm run db:seed`. Seed hanya menambahkan baris yang belum ada; tidak menimpa perubahan admin dan tidak membuat pesanan demo.
-6. Jalankan `npm run build` dan `npm start`, atau `npm run dev` untuk pengembangan.
+3. Jalankan `pnpm run db:check` untuk memeriksa koneksi saja. Tidak mengubah data.
+4. Tinjau `src/db/migrations/001_initial.sql`. Jalankan `pnpm run db:migrate` sendiri setelah siap. Jalankan dari root repository; file SQL tidak disalin oleh TypeScript ke `dist/`.
+5. Tinjau seed, lalu jalankan `pnpm run db:seed`. Seed hanya menambahkan baris yang belum ada; tidak menimpa perubahan admin dan tidak membuat pesanan demo.
+6. Jalankan `pnpm run build` dan `pnpm start`, atau `pnpm run dev` untuk pengembangan.
 7. Periksa `GET /api/health` dan `GET /api/ready`. Readiness membutuhkan koneksi, tabel migrasi, tabel aplikasi, serta konfigurasi seed.
 
 Untuk produksi, gunakan environment deployment dan pengaturan TLS PostgreSQL yang memverifikasi sertifikat. Jangan menonaktifkan verifikasi TLS demi menghilangkan error koneksi.
@@ -74,12 +74,12 @@ POST/PUT produk menerima bentuk produk dari API ditambah `active` opsional (defa
 ## Pemeriksaan
 
 ```sh
-npm run build
-npm test
+pnpm run build
+pnpm run test
 ```
 
-`npm test` tidak mengakses database: menguji kalkulasi, validasi, perubahan fixture katalog, guard admin/user, penolakan header palsu, dan health.
+`pnpm run test` tidak mengakses database: menguji kalkulasi, validasi, perubahan fixture katalog, guard admin/user, penolakan header palsu, dan health.
 
-`npm run test:db` hanya untuk database pengujian terpisah yang sudah dimigrasi/di-seed sendiri. Isi `TEST_DATABASE_URL`; nama database harus memuat segmen `test`, contoh `delisoy_test`. Jangan arahkan ke database aplikasi. Test membuat data unik, memeriksa transaksi/ownership/antrean/snapshot/reward bersamaan, lalu menghapus baris test tersebut. Sequence tetap bertambah. Test tidak menjalankan migrasi/seed atau truncate.
+`pnpm run test:db` hanya untuk database pengujian terpisah yang sudah dimigrasi/di-seed sendiri. Isi `TEST_DATABASE_URL`; nama database harus memuat segmen `test`, contoh `delisoy_test`. Jangan arahkan ke database aplikasi. Test membuat data unik, memeriksa transaksi/ownership/antrean/snapshot/reward bersamaan, lalu menghapus baris test tersebut. Sequence tetap bertambah. Test tidak menjalankan migrasi/seed atau truncate.
 
 Untuk memeriksa restart secara manual setelah autentikasi tersedia: buat pesanan lewat user, catat ID, restart backend, lalu ambil ID sama sebagai pemilik. Pastikan perubahan produk admin terlihat di katalog tanpa restart.
