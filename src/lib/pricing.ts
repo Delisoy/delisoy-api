@@ -1,9 +1,6 @@
 import type { CartItem, OrderType } from '../types/shop';
 import type { Catalog } from '../db/catalog';
 
-export const PACKAGING_FEE = 2000;
-export const TAX_RATE = 0.1;
-
 export const calculateSoyBeans = (total: number) => Math.floor(total / 3000);
 
 export function cartTotals(
@@ -23,16 +20,14 @@ export function cartTotals(
     selectedVoucher && subtotal >= selectedVoucher.minimum
       ? Math.min(subtotal, selectedVoucher.discount)
       : 0;
-  const packaging = items.length ? PACKAGING_FEE : 0;
-  const tax = Math.round((subtotal - discount + packaging) * TAX_RATE);
   const delivery =
     items.length && orderType === 'Delivery' ? catalog.cafe.deliveryFee : 0;
   return {
     subtotal,
     discount,
-    packaging,
-    tax,
+    packaging: 0,
+    tax: 0,
     delivery,
-    total: subtotal - discount + packaging + tax + delivery,
+    total: subtotal - discount + delivery,
   };
 }

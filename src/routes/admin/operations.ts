@@ -32,10 +32,11 @@ r.patch('/orders/:id/payment',async(req,res)=>{
   const parsed=z.object({method:z.enum(['QRIS','Cash'])}).strict().safeParse(req.body);
   if(!parsed.success) throw new AppError('VALIDATION_ERROR',400,undefined,parsed.error.issues);
   const order=await transaction(async client=>{
-    const {rows}=await client.query('SELECT status,payment FROM orders WHERE id=$1 FOR UPDATE',[req.params.id]);
+     const {rows}=await client.query('SELECT status,payment,EXISTS(SELECT 1 FROM qris_checkouts WHERE order_id=orders.id) AS has_proof FROM orders WHERE id=$1 FOR UPDATE',[req.params.id]);
     if(!rows[0]) throw new AppError('NOT_FOUND',404);
     if(rows[0].status==='Cancelled') throw new AppError('CONFLICT',409,'Cancelled orders cannot be paid.');
-    if(rows[0].payment!=='Paid') {
+     if(rows[0].payment!=='Paid') {
+       if (rows[0].has_proof && parsed.data.method !== 'QRIS') throw new AppError('CONFLICT',409,'This checkout was submitted with QRIS proof.');
       await client.query("UPDATE orders SET payment='Paid',method=$2,paid_at=now(),paid_by=$3 WHERE id=$1",[req.params.id,parsed.data.method,res.locals.identity!.subject]);
       await client.query('INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)',[randomUUID(),res.locals.identity!.subject,`${req.params.id}: payment recorded manually (${parsed.data.method}).`]);
     }

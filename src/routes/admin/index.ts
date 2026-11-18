@@ -8,6 +8,7 @@ import {
   statusPatchSchema,
 } from '../../db/orders';
 import { AppError } from '../../lib/errors';
+import { pool } from '../../db/pool';
 import products from './products';
 import operations from './operations';
 
@@ -24,6 +25,11 @@ r.get('/orders', async (req, res) => {
 r.get('/orders/:id', async (req, res) =>
   res.json({ data: await getOrder(req.params.id) }),
 );
+r.get('/orders/:id/proof', async (req, res) => {
+  const { rows } = await pool.query('SELECT proof FROM qris_checkouts WHERE order_id=$1', [req.params.id]);
+  if (!rows[0]) throw new AppError('NOT_FOUND', 404, 'Payment proof not found.');
+  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }).type('webp').send(rows[0].proof);
+});
 r.patch('/orders/:id/status', async (req, res) => {
   const parsed = statusPatchSchema.safeParse(req.body);
   if (!parsed.success)

@@ -25,6 +25,9 @@ Untuk produksi, gunakan environment deployment dan pengaturan TLS PostgreSQL yan
 
 ## Data dan transaksi
 
+- Checkout memerlukan migrasi `003_reminder_email.sql`. `PATCH /api/auth/me/contact` menyimpan nama, nomor WhatsApp, dan email pengingat untuk akun yang sedang masuk. Email login tidak diubah. Jika belum ada email pengingat terpisah, checkout memakai email akun yang valid. Migrasi tidak mengirim pesan.
+- Migrasi `004_qris_checkout.sql` menambahkan draft QRIS dengan nominal terkunci dan bukti privat. Deploy API, pelanggan dan admin bersama. Upload menerima PNG/JPEG/WebP hingga 5 MB, disimpan sebagai WebP tanpa metadata. Draft yang telah menampilkan QRIS dapat dilanjutkan setelah periode tutup agar pembayaran yang sudah dibuat tidak hilang. Staff memeriksa bukti sebelum mencatat pembayaran. Tentukan kebijakan retensi bukti sebelum produksi; tidak ada penghapusan otomatis.
+
 - Produk, kategori, voucher, konfigurasi customization/cafe/promosi/reward, pesanan, dan loyalty dibaca dari PostgreSQL.
 - `src/data/seed.ts` hanya input seed dan fixture pemeriksaan lokal. Bukan sumber katalog runtime.
 - Harga disimpan sebagai integer rupiah sesuai nominal API saat ini. Packaging Rp2.000 dan pajak 10% tetap konstanta bisnis; biaya delivery dibaca dari konfigurasi cafe.

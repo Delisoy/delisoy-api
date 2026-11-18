@@ -9,8 +9,14 @@ import * as seed from './data/seed';
 import type { Catalog } from './db/catalog';
 import type { Request, Response } from 'express';
 import { hashPassword, verifyPassword } from './routes/auth';
+import { accountContactSchema } from './schemas/accountContact';
 
 async function main() {
+  const contact = { name: 'Test Customer', phone: '08123456789', reminderEmail: 'reminder@example.test' };
+  assert(accountContactSchema.safeParse(contact).success);
+  assert(!accountContactSchema.safeParse({ ...contact, phone: '' }).success);
+  assert(!accountContactSchema.safeParse({ ...contact, reminderEmail: 'invalid' }).success);
+  assert(!accountContactSchema.safeParse({ ...contact, email: 'login@example.test' }).success);
   process.env.CORS_ORIGINS='http://localhost:3000';
   const password=await hashPassword('test-password-123');
   assert(await verifyPassword('test-password-123',password));
@@ -37,7 +43,14 @@ async function main() {
       note: '',
     },
   };
-  assert.equal(quote([item], 'SOYDAY5', 'Pickup', catalog).costs.total, 30800);
+  assert.deepEqual(quote([item], 'SOYDAY5', 'Pickup', catalog).costs, {
+    subtotal: 31000,
+    discount: 5000,
+    packaging: 0,
+    tax: 0,
+    delivery: 0,
+    total: 26000,
+  });
   assert.throws(() => quote([item], 'FAKE', 'Pickup', catalog));
   assert.throws(() =>
     createCartItem(
@@ -82,6 +95,10 @@ async function main() {
     assert(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/api`;
     assert.equal((await fetch(`${base}/health`)).status, 200);
+    assert.equal((await fetch(`${base}/auth/me/contact`, {
+      method: 'PATCH', headers: { Origin: 'http://localhost:3000', 'Content-Type': 'application/json' },
+      body: JSON.stringify(contact),
+    })).status, 401);
     for (const path of [
       '/orders',
       '/loyalty/summary',

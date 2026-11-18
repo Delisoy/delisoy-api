@@ -27,7 +27,7 @@ export async function getOrder(
   db: Pool | PoolClient = pool,
 ): Promise<Order> {
   const { rows } = await db.query(
-    `SELECT o.*, COALESCE((SELECT jsonb_agg(
+    `SELECT o.*, EXISTS(SELECT 1 FROM qris_checkouts q WHERE q.order_id = o.id) AS has_payment_proof, COALESCE((SELECT jsonb_agg(
     jsonb_strip_nulls(jsonb_build_object('id', i.id, 'productId', i.product_id, 'name', i.name,
     'image', i.image, 'summary', i.summary, 'unitPrice', i.unit_price, 'quantity', i.quantity,
     'selection', i.selection)) ORDER BY i.position) FROM order_items i WHERE i.order_id = o.id), '[]') AS items
@@ -45,6 +45,7 @@ export async function getOrder(
     source: o.source,
     payment: o.payment,
     method: o.method,
+    hasPaymentProof: o.has_payment_proof,
     cancellationReason: o.cancellation_reason ?? undefined,
     purchasedAt: o.created_at.toISOString(),
     items: o.items,
@@ -119,6 +120,17 @@ export async function createOrder(
       input.contact.orderType,
       catalog,
     );
+    return insertOrder(client, owner, input, { items, costs, source: cashier ? 'Cashier' : event.period === 'Bazar_Open' ? 'App_Onsite' : 'Preorder', requestHash });
+  }, 'READ COMMITTED');
+}
+
+export async function insertOrder(
+  client: PoolClient,
+  owner: string,
+  input: Pick<z.infer<typeof createOrderSchema>, 'requestKey' | 'contact' | 'note'>,
+  snapshot: Pick<ReturnType<typeof quote>, 'items' | 'costs'> & { source: Order['source']; requestHash: string },
+): Promise<Order> {
+    const { items, costs, source, requestHash } = snapshot;
     await client.query(
       'INSERT INTO customers(id) VALUES ($1) ON CONFLICT DO NOTHING',
       [owner],
@@ -145,10 +157,10 @@ export async function createOrder(
         costs.tax,
         costs.delivery,
         costs.total,
-        cashier ? 0 : calculateSoyBeans(costs.total),
+        source === 'Cashier' ? 0 : calculateSoyBeans(costs.total),
       ],
     );
-    await client.query('UPDATE orders SET source=$2,request_key=$3,request_hash=$4 WHERE id=$1',[id,cashier ? 'Cashier' : event.period === 'Bazar_Open' ? 'App_Onsite' : 'Preorder',input.requestKey,requestHash]);
+    await client.query('UPDATE orders SET source=$2,request_key=$3,request_hash=$4 WHERE id=$1',[id,source,input.requestKey,requestHash]);
     for (const [position, item] of items.entries())
       await client.query(
         `INSERT INTO order_items(id,order_id,position,product_id,name,image,summary,unit_price,quantity,selection)
@@ -167,7 +179,6 @@ export async function createOrder(
         ],
       );
     return getOrder(id, owner, client);
-  }, 'READ COMMITTED');
 }
 
 export async function advanceOrder(

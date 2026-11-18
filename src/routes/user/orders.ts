@@ -1,8 +1,6 @@
 import { Router } from 'express';
 import { requireUser } from '../../middleware/auth';
-import { createOrderSchema } from '../../schemas/createOrder';
 import {
-  createOrder,
   getOrder,
   listOrders,
   orderQuerySchema,
@@ -22,14 +20,7 @@ r.get('/:id', async (req, res) =>
     data: await getOrder(req.params.id, res.locals.identity!.subject),
   }),
 );
-r.post('/', async (req, res) => {
-  const parsed = createOrderSchema.safeParse(req.body);
-  if (!parsed.success)
-    throw new AppError('VALIDATION_ERROR', 400, undefined, parsed.error.issues);
-  res
-    .status(201)
-    .json({
-      data: await createOrder(parsed.data, res.locals.identity!.subject),
-    });
+r.post('/', () => {
+  throw new AppError('VALIDATION_ERROR', 422, 'Upload your QRIS payment proof in checkout before placing an order.');
 });
 export default r;

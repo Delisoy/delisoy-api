@@ -3,6 +3,7 @@ import cors from 'cors';
 import catalogRouter from './routes/user/catalog';
 import cartRouter from './routes/user/cart';
 import ordersRouter from './routes/user/orders';
+import checkoutRouter from './routes/user/checkout';
 import loyaltyRouter from './routes/user/loyalty';
 import adminRouter from './routes/admin';
 import { pool, validateDatabaseConfig } from './db/pool';
@@ -26,6 +27,7 @@ const api = express.Router();
 api.use('/auth', authRouter);
 api.use('/', catalogRouter);
 api.use('/cart', cartRouter);
+api.use('/checkout', checkoutRouter);
 api.use('/orders', ordersRouter);
 api.use('/loyalty', loyaltyRouter);
 api.use('/admin', adminRouter);
@@ -85,7 +87,7 @@ app.use(
         ? Number(err.status)
         : 500;
     if (status === 413)
-      return res.status(413).json(errorBody('VALIDATION_ERROR', 'Request exceeds 1 MB limit.'));
+      return res.status(413).json(errorBody('VALIDATION_ERROR', 'The request is too large.'));
     if (status === 400)
       return res
         .status(400)

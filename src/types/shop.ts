@@ -82,6 +82,7 @@ export interface Order {
   source: 'Preorder' | 'App_Onsite' | 'Cashier';
   payment: 'Unpaid' | 'Paid';
   method: 'QRIS' | 'Cash';
+  hasPaymentProof: boolean;
   cancellationReason?: string;
   purchasedAt: string;
   items: CartItem[];

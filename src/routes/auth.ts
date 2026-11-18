@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { pool } from '../db/pool';
 import { AppError } from '../lib/errors';
 import { requireUser } from '../middleware/auth';
+import { accountContactSchema, contactName, contactPhone } from '../schemas/accountContact';
 
 const derive = promisify(scrypt);
 export async function hashPassword(password: string) {
@@ -49,7 +50,7 @@ const throttle: RequestHandler = (req, _res, next) => {
   next();
 };
 const credentials = z.object({ email: z.email().max(254).transform(v => v.toLowerCase()), password: z.string().min(12).max(128) });
-const registration = credentials.extend({ name: z.string().trim().min(2).max(80), phone: z.string().trim().regex(/^\+?[\d\s()-]{8,20}$/).refine(v => v.replace(/\D/g,'').length >= 8) }).strict();
+const registration = credentials.extend({ name: contactName, phone: contactPhone }).strict();
 const r = Router();
 r.post('/register', throttle, async (req, res) => {
   const parsed = registration.safeParse(req.body);
@@ -72,9 +73,22 @@ r.post('/login', throttle, async (req, res) => {
   res.json({ data: { id:account.id,name:account.name,phone:account.phone,email:account.email,role:account.role } });
 });
 r.get('/me', requireUser, async (_req,res) => {
-  const { rows } = await pool.query('SELECT id,name,phone,email,role FROM accounts WHERE id=$1',[res.locals.identity!.subject]);
+  const { rows } = await pool.query('SELECT id,name,phone,email,role,reminder_email AS "reminderEmail" FROM accounts WHERE id=$1',[res.locals.identity!.subject]);
   if (!rows[0]) throw new AppError('UNAUTHORIZED',401);
   res.json({ data:rows[0] });
+});
+r.patch('/me/contact', requireUser, async (req, res) => {
+  const parsed = accountContactSchema.safeParse(req.body);
+  if (!parsed.success)
+    throw new AppError('VALIDATION_ERROR', 400, 'Check your name, WhatsApp number and reminder email.', parsed.error.issues);
+  const { name, phone, reminderEmail } = parsed.data;
+  const { rows } = await pool.query(
+    `UPDATE accounts SET name=$2, phone=$3, reminder_email=$4 WHERE id=$1
+     RETURNING id,name,phone,email,role,reminder_email AS "reminderEmail"`,
+    [res.locals.identity!.subject, name, phone, reminderEmail],
+  );
+  if (!rows[0]) throw new AppError('UNAUTHORIZED', 401);
+  res.json({ data: rows[0] });
 });
 r.post('/logout', async (req,res) => {
   const token = req.headers.cookie?.split(';').map(v=>v.trim()).find(v=>v.startsWith(`${cookieName}=`))?.slice(cookieName.length+1);
