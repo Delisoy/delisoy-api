@@ -50,6 +50,7 @@ async function claimGuestOrders(cookieHeader: string | undefined, accountId: str
   await transaction(async (client) => {
     await client.query('INSERT INTO customers(id) VALUES ($1) ON CONFLICT DO NOTHING', [accountId]);
     await client.query('UPDATE orders SET customer_id=$1 WHERE customer_id=$2', [accountId, subject]);
+    await client.query('UPDATE checkout_drafts SET owner=$1 WHERE owner=$2', [accountId, subject]);
     await client.query('UPDATE reward_grants SET customer_id=$1 WHERE customer_id=$2', [accountId, subject]);
   });
 }
@@ -137,6 +138,23 @@ r.get('/me', requireUser, async (_req,res) => {
   const { rows } = await pool.query('SELECT id,name,phone,email,role FROM accounts WHERE id=$1',[res.locals.identity!.subject]);
   if (!rows[0]) throw new AppError('UNAUTHORIZED',401);
   res.json({ data:rows[0] });
+});
+const accountDetails = z.strictObject({
+  name: z.string().trim().min(2).max(80),
+  phone: z.string().regex(/^(?:08\d{7,12})?$/),
+});
+r.patch('/me', requireUser, async (req, res) => {
+  const identity = res.locals.identity!;
+  if (identity.role !== 'user') throw new AppError('FORBIDDEN', 403);
+  const parsed = accountDetails.safeParse(req.body);
+  if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Check your name and WhatsApp number.', parsed.error.issues);
+  const { name, phone } = parsed.data;
+  const { rows } = await pool.query(
+    'UPDATE accounts SET name=$2, phone=$3 WHERE id=$1 AND role=$4 RETURNING id,name,phone,email,role',
+    [identity.subject, name, phone, 'user'],
+  );
+  if (!rows[0]) throw new AppError('UNAUTHORIZED', 401);
+  res.json({ data: rows[0] });
 });
 r.post('/logout', async (req,res) => {
   const token = req.headers.cookie?.split(';').map(v=>v.trim()).find(v=>v.startsWith(`${cookieName}=`))?.slice(cookieName.length+1);

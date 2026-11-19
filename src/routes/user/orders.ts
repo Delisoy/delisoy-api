@@ -1,8 +1,6 @@
 import express, { Router } from 'express';
 import { requireCustomer } from '../../middleware/auth';
-import { createOrderSchema } from '../../schemas/createOrder';
 import {
-  createOrder,
   getOrder,
   listOrders,
   orderQuerySchema,
@@ -11,18 +9,10 @@ import {
 } from '../../db/orders';
 import { AppError } from '../../lib/errors';
 import { readProof, removeProof, saveProof } from '../../lib/proofs';
-import { issueGuest } from '../auth';
 
 const r = Router();
-// No account needed: a first order gives the device a guest identity (cookie) to track it.
-r.post('/', async (req, res) => {
-  const parsed = createOrderSchema.safeParse(req.body);
-  if (!parsed.success)
-    throw new AppError('VALIDATION_ERROR', 400, undefined, parsed.error.issues);
-  if (!res.locals.identity) issueGuest(res);
-  res.status(201).json({
-    data: await createOrder(parsed.data, res.locals.identity!.subject),
-  });
+r.post('/', () => {
+  throw new AppError('VALIDATION_ERROR', 400, 'Pay with QRIS and upload proof in checkout before placing your order.');
 });
 // Everything else needs an identity: an account session or this device's guest cookie.
 r.use(requireCustomer);

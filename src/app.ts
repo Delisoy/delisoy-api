@@ -2,9 +2,11 @@ import express from 'express';
 import cors from 'cors';
 import catalogRouter from './routes/user/catalog';
 import cartRouter from './routes/user/cart';
+import checkoutRouter from './routes/user/checkout';
 import ordersRouter from './routes/user/orders';
 import loyaltyRouter from './routes/user/loyalty';
 import adminRouter from './routes/admin';
+import { catalogImages } from './routes/catalog-images';
 import { pool, validateDatabaseConfig } from './db/pool';
 import { AppError, errorBody, errorMessage } from './lib/errors';
 import authRouter, { authenticate, protectOrigin } from './routes/auth';
@@ -24,8 +26,10 @@ app.use('/api', protectOrigin, authenticate);
 
 const api = express.Router();
 api.use('/auth', authRouter);
+api.use('/catalog-images', catalogImages);
 api.use('/', catalogRouter);
 api.use('/cart', cartRouter);
+api.use('/checkout', checkoutRouter);
 api.use('/orders', ordersRouter);
 api.use('/loyalty', loyaltyRouter);
 api.use('/admin', adminRouter);
@@ -85,7 +89,7 @@ app.use(
         ? Number(err.status)
         : 500;
     if (status === 413)
-      return res.status(413).json(errorBody('VALIDATION_ERROR', 'This file is too large. Choose a smaller screenshot.'));
+      return res.status(413).json(errorBody('VALIDATION_ERROR', 'This file is too large. Choose a smaller image.'));
     if (status === 400)
       return res
         .status(400)

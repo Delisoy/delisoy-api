@@ -14,9 +14,11 @@ import { AppError } from '../../lib/errors';
 import { readProof, removeProof } from '../../lib/proofs';
 import products from './products';
 import operations from './operations';
+import { adminCatalogImages } from '../catalog-images';
 
 const r = Router();
 r.use(requireAdmin);
+r.use('/catalog-images', adminCatalogImages);
 r.use(operations);
 r.use('/products', products);
 r.get('/orders', async (req, res) => {

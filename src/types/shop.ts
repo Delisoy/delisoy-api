@@ -1,5 +1,5 @@
 export type Category =
-  'Soy Milk' | 'Soy Tea' | 'Soy Pudding' | 'Tang Yuan' | 'Toppings';
+  'Soy Drinks' | 'Soy Desserts' | 'Soy Milk' | 'Soy Tea' | 'Soy Pudding' | 'Tang Yuan' | 'Toppings';
 
 export interface Choice {
   id: string;
@@ -8,7 +8,12 @@ export interface Choice {
   price: number;
   image?: string;
   badge?: string;
+  portion?: string;
 }
+
+export type FillingGroup = { label: string; requiredTotal: number; choices: Choice[] };
+export type FillingSelection = { id: string; quantity: number }[];
+export type IceLevel = 'No ice' | 'Less ice' | 'Regular ice' | 'Extra ice';
 
 export interface Product {
   id: string;
@@ -25,13 +30,16 @@ export interface Product {
   sugarLevels?: number[];
   defaultSugar?: number | null;
   temperatures?: ('Cold' | 'Warm')[];
-  iceLevels?: string[];
-  defaultIce?: string | null;
+  iceLevels?: IceLevel[];
+  defaultIce?: IceLevel | null;
   maxToppings?: number;
   customization: {
     temperature?: 'Cold' | 'Warm';
     defaultBase?: string;
     bases: Choice[];
+    broths?: Choice[];
+    defaultBrothId?: string;
+    includedFillings?: FillingGroup;
     toppings: Choice[];
   };
 }
@@ -40,9 +48,10 @@ export interface Selection {
   kind: 'product' | 'bowl';
   baseId?: string;
   brothId?: string;
+  fillings?: FillingSelection;
   temperature?: 'Cold' | 'Warm';
   sweetness?: number;
-  ice?: string;
+  ice?: IceLevel;
   toppings: string[];
   note: string;
 }
@@ -71,7 +80,7 @@ export interface CostBreakdown {
 
 export type OrderType = 'Pickup' | 'Delivery';
 export type VoucherCode = 'WELCOME10' | 'SOYDAY5';
-export type OrderStatus = 'Confirmed' | 'Preparing' | 'Ready' | 'Completed' | 'Cancelled';
+export type OrderStatus = 'AwaitingVerification' | 'Confirmed' | 'Preparing' | 'Ready' | 'Completed' | 'Cancelled';
 
 export interface Order {
   id: string;
@@ -91,6 +100,7 @@ export interface Order {
   items: CartItem[];
   total: number;
   contact: string;
+  customer?: { name: string; phone: string };
   address?: string;
   note?: string;
   costs: CostBreakdown;

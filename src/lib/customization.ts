@@ -17,9 +17,10 @@ export function defaultSelection(product?: Product): Selection {
   return {
     kind: 'product',
     baseId: product.customization.defaultBase,
+    brothId: product.customization.defaultBrothId,
     temperature: product.customization.temperature,
     sweetness: product.customization.temperature && product.sugarLevels?.length!==0 ? (product.defaultSugar ?? 50) : undefined,
-    ice: product.defaultIce ?? undefined,
+    ice: product.customization.temperature === 'Cold' ? product.defaultIce ?? undefined : undefined,
     toppings: [],
     note: '',
   };
@@ -47,17 +48,27 @@ export function createCartItem(
   );
   const broth = bowl
     ? broths.find((c) => c.id === selection.brothId)
-    : undefined;
+    : product!.customization.broths?.find((c) => c.id === selection.brothId);
   if (bowl && (!base || !broth))
     throw new Error('Please select a base and broth.');
   if (
     !bowl &&
-    (selection.brothId !== undefined ||
-      (product!.customization.bases.length
+    (product!.customization.bases.length
         ? !base
-        : selection.baseId !== undefined))
+        : selection.baseId !== undefined)
   )
     throw new Error('Please choose an available base.');
+  if (!bowl && (product!.customization.broths?.length ? !broth : selection.brothId !== undefined))
+    throw new Error('Choose one available broth.');
+  const group = bowl ? undefined : product!.customization.includedFillings;
+  const fillings = [...(selection.fillings ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+  if (
+    group
+      ? new Set(fillings.map((entry) => entry.id)).size !== fillings.length ||
+        fillings.some(({ id, quantity }) => !group.choices.some((choice) => choice.id === id) || !Number.isInteger(quantity) || quantity < 1 || quantity > group.requiredTotal) ||
+        fillings.reduce((sum, entry) => sum + entry.quantity, 0) !== group.requiredTotal
+      : fillings.length > 0
+  ) throw new Error(group ? `Choose exactly ${group.requiredTotal} included fillings per bowl.` : 'This product does not offer included fillings.');
   const availableToppings = bowl ? toppings : product!.customization.toppings;
   const selectedToppings = availableToppings.filter((c) =>
     selection.toppings.includes(c.id),
@@ -67,7 +78,7 @@ export function createCartItem(
     selectedToppings.length !== selection.toppings.length ||
     selectedToppings.length > (product?.maxToppings ?? (bowl ? MAX_BOWL_TOPPINGS : availableToppings.length))
   )
-    throw new Error('Please check your topping choices.');
+    throw new Error('Choose available add-ons, up to one portion per choice.');
   const customizable = bowl || !!product!.customization.temperature;
   if (
     customizable
@@ -81,6 +92,7 @@ export function createCartItem(
     throw new Error('Keep your note within 200 characters.');
   const normalized: Selection = {
     ...selection,
+    fillings: fillings.length ? fillings : undefined,
     toppings: [...selection.toppings].sort(),
     note: selection.note.trim(),
   };
@@ -104,7 +116,8 @@ export function createCartItem(
         selection.sweetness === undefined
           ? undefined
           : `${selection.sweetness}% sweetness`,
-        ...selectedToppings.map((c) => c.name),
+        ...(group ? [`Included: ${fillings.map(({ id, quantity }) => `${quantity} × ${group.choices.find((choice) => choice.id === id)!.name}`).join(', ')}`] : []),
+        ...(selectedToppings.length ? [`Add-ons: ${selectedToppings.map((c) => c.portion ? `${c.name} (${c.portion})` : c.name).join(', ')}`] : []),
         normalized.note,
       ]
         .filter(Boolean)

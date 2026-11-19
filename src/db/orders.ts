@@ -9,7 +9,7 @@ import { AppError } from '../lib/errors';
 import type { Order } from '../types/shop';
 import { createHash, randomUUID } from 'node:crypto';
 
-const statusSchema = z.enum(['Confirmed', 'Preparing', 'Ready', 'Completed','Cancelled']);
+const statusSchema = z.enum(['AwaitingVerification', 'Confirmed', 'Preparing', 'Ready', 'Completed','Cancelled']);
 export const orderQuerySchema = z.object({
   status: statusSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -36,6 +36,7 @@ export async function getOrder(
   );
   const o = rows[0];
   if (!o) throw new AppError('NOT_FOUND', 404, 'Order not found.');
+  const separator = o.contact.lastIndexOf(' · ');
   return {
     id: o.id,
     queue: `A${String(o.queue_number).padStart(3, '0')}`,
@@ -54,6 +55,7 @@ export async function getOrder(
     items: o.items,
     total: o.total,
     contact: o.contact,
+    customer: separator >= 0 ? { name: o.contact.slice(0, separator), phone: o.contact.slice(separator + 3) } : { name: o.contact, phone: '' },
     address: o.address ?? undefined,
     note: o.note ?? undefined,
     costs: {
@@ -73,7 +75,7 @@ export async function getOrder(
 export async function setPaymentProof(id: string, owner: string, file: string) {
   return transaction(async (client) => {
     const { rows } = await client.query(
-      'SELECT status, payment, proof_file FROM orders WHERE id=$1 AND customer_id=$2 FOR UPDATE',
+      'SELECT status, payment, method, proof_file FROM orders WHERE id=$1 AND customer_id=$2 FOR UPDATE',
       [id, owner],
     );
     if (!rows[0]) throw new AppError('NOT_FOUND', 404, 'Order not found.');
@@ -81,6 +83,7 @@ export async function setPaymentProof(id: string, owner: string, file: string) {
       throw new AppError('CONFLICT', 409, 'This order was cancelled.');
     if (rows[0].payment === 'Paid')
       throw new AppError('CONFLICT', 409, 'This order is already paid.');
+    if (rows[0].method !== 'QRIS') throw new AppError('CONFLICT', 409, 'This order is not a QRIS order.');
     await client.query(
       'UPDATE orders SET proof_file=$2, proof_uploaded_at=now(), proof_note=NULL WHERE id=$1',
       [id, file],
@@ -105,12 +108,12 @@ export async function proofFile(id: string, owner?: string) {
 export async function rejectPaymentProof(id: string, reason: string, actor: string) {
   return transaction(async (client) => {
     const { rows } = await client.query(
-      'SELECT payment, proof_file FROM orders WHERE id=$1 FOR UPDATE',
+      'SELECT status, payment, proof_file FROM orders WHERE id=$1 FOR UPDATE',
       [id],
     );
     if (!rows[0]) throw new AppError('NOT_FOUND', 404, 'Order not found.');
-    if (rows[0].payment === 'Paid')
-      throw new AppError('CONFLICT', 409, 'This order is already paid.');
+    if (rows[0].payment === 'Paid' || rows[0].status === 'Cancelled' || !rows[0].proof_file)
+      throw new AppError('CONFLICT', 409, 'There is no pending proof to reject.');
     await client.query(
       'UPDATE orders SET proof_file=NULL, proof_uploaded_at=NULL, proof_note=$2 WHERE id=$1',
       [id, reason],
@@ -160,6 +163,7 @@ export async function createOrder(
   input: z.infer<typeof createOrderSchema>,
   owner: string,
   cashier = false,
+  cashierTotal?: number,
 ): Promise<Order> {
   if (!input.items.length) throw new AppError('EMPTY_BAG', 422);
   return transaction(async (client) => {
@@ -180,6 +184,19 @@ export async function createOrder(
       input.contact.orderType,
       catalog,
     );
+    if (cashier && (cashierTotal !== costs.total || !event.qrisImage)) throw new AppError('CONFLICT', 409, 'QRIS or the order total changed. Review the total before recording payment.');
+    return insertOrder(client, input, owner, { items, costs }, cashier ? 'Cashier' : event.period === 'Bazar_Open' ? 'App_Onsite' : 'Preorder', { paid: cashier, requestHash });
+  }, 'READ COMMITTED');
+}
+
+export async function insertOrder(
+  client: PoolClient,
+  input: z.infer<typeof createOrderSchema>,
+  owner: string,
+  { items, costs }: Pick<ReturnType<typeof quote>, 'items' | 'costs'>,
+  source: Order['source'],
+  options: { proof?: string; uploadedAt?: Date; paid?: boolean; requestHash?: string },
+) {
     await client.query(
       'INSERT INTO customers(id) VALUES ($1) ON CONFLICT DO NOTHING',
       [owner],
@@ -206,10 +223,15 @@ export async function createOrder(
         costs.tax,
         costs.delivery,
         costs.total,
-        cashier ? 0 : calculateSoyBeans(costs.total),
+        source === 'Cashier' ? 0 : calculateSoyBeans(costs.total),
       ],
     );
-    await client.query('UPDATE orders SET source=$2,request_key=$3,request_hash=$4 WHERE id=$1',[id,cashier ? 'Cashier' : event.period === 'Bazar_Open' ? 'App_Onsite' : 'Preorder',input.requestKey,requestHash]);
+    await client.query(`UPDATE orders SET source=$2,request_key=$3,request_hash=$4,
+      proof_file=$5,proof_uploaded_at=$6,status=$7,payment=$8,
+      paid_at=CASE WHEN $8='Paid' THEN now() END, paid_by=$9 WHERE id=$1`,
+      [id, source, input.requestKey, options.requestHash ?? null, options.proof ?? null, options.uploadedAt ?? null,
+        options.proof ? 'AwaitingVerification' : 'Confirmed', options.paid ? 'Paid' : 'Unpaid', options.paid ? owner.replace(/^walkin:/, '') : null]);
+    if (options.paid) await client.query('INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)', [randomUUID(), owner.replace(/^walkin:/, ''), `${id}: QRIS payment verified at the booth.`]);
     for (const [position, item] of items.entries())
       await client.query(
         `INSERT INTO order_items(id,order_id,position,product_id,name,image,summary,unit_price,quantity,selection)
@@ -228,7 +250,6 @@ export async function createOrder(
         ],
       );
     return getOrder(id, owner, client);
-  }, 'READ COMMITTED');
 }
 
 export async function advanceOrder(
@@ -251,6 +272,8 @@ export async function advanceOrder(
     const cancel = target === 'Cancelled' && !['Completed','Cancelled'].includes(order.status);
     if (cancel && (!('cancellationReason' in patch) || !patch.cancellationReason)) throw new AppError('VALIDATION_ERROR',400,'Cancellation reason required.');
     if (target === 'Completed' && order.payment !== 'Paid') throw new AppError('CONFLICT',409,'Record payment before completing this order.');
+    if (!cancel && order.method === 'QRIS' && order.payment !== 'Paid')
+      throw new AppError('CONFLICT', 409, 'Verify QRIS payment before moving this order forward.');
     if (!target || (!cancel && target !== flow[order.status]))
       throw new AppError('CONFLICT', 409, 'Invalid order status transition.');
     await client.query('UPDATE orders SET status = $2 WHERE id = $1', [

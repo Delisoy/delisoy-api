@@ -1,20 +1,20 @@
 import { z } from 'zod';
 import { cartItemInputSchema } from './cartItem';
 
+export const whatsappPhone = z.string().trim().max(32)
+  .regex(/^\+?[\d\s()-]+$/, 'Enter a valid Indonesian WhatsApp number.')
+  .transform(value => {
+    const digits = value.replace(/\D/g, '');
+    return digits.startsWith('62') ? `0${digits.slice(2)}` : digits.startsWith('8') ? `0${digits}` : digits;
+  }).pipe(z.string().regex(/^08\d{7,12}$/, 'Enter a valid Indonesian WhatsApp number.'));
+
 export const createOrderSchema = z.object({
   requestKey: z.uuid(),
   items: z.array(cartItemInputSchema).max(50),
   contact: z
     .object({
       name: z.string().trim().min(2, 'Please enter your name.').max(80),
-      phone: z
-        .string()
-        .trim()
-        .regex(/^\+?[\d\s()-]{8,20}$/, 'Please enter a valid phone number.')
-        .refine(
-          (v) => v.replace(/\D/g, '').length >= 8,
-          'Please enter a valid phone number.',
-        ),
+      phone: whatsappPhone,
        orderType: z.literal('Pickup').default('Pickup'),
        address: z.string().trim().max(300).default(''),
     })
@@ -31,4 +31,7 @@ export const createOrderSchema = z.object({
     .optional()
     .default(false),
   note: z.string().trim().max(200).optional().default(''),
-});
+  method: z.literal('QRIS').optional(),
+}).strict();
+
+export const draftSchema = createOrderSchema.extend({ expectedTotal: z.number().int().positive().max(2147483647) });

@@ -23,21 +23,26 @@ r.put('/event',async(req,res)=>{
   res.json({data:parsed.data});
 });
 r.post('/orders',async(req,res)=>{
-  const parsed=createOrderSchema.safeParse(req.body);
-  if(!parsed.success) throw new AppError('VALIDATION_ERROR',400,undefined,parsed.error.issues);
+  const parsed=createOrderSchema.extend({ method: z.literal('QRIS'), verifiedTotal: z.number().int().positive().max(2147483647) }).safeParse(req.body);
+  if(!parsed.success) throw new AppError('VALIDATION_ERROR',400,parsed.error.issues[0]?.message,parsed.error.issues);
   // Walk-ins use a distinct owner, never the cashier identity; no customer account means no usable loyalty balance.
-  const order=await createOrder(parsed.data,`walkin:${res.locals.identity!.subject}`,true);
+  const { verifiedTotal, ...input } = parsed.data;
+  const order=await createOrder(input,`walkin:${res.locals.identity!.subject}`,true,verifiedTotal);
   res.status(201).json({data:order});
 });
 r.patch('/orders/:id/payment',async(req,res)=>{
-  const parsed=z.object({method:z.enum(['QRIS','Cash'])}).strict().safeParse(req.body);
+  const parsed=z.object({method:z.enum(['QRIS','Cash']), proofUploadedAt:z.iso.datetime().optional()}).strict().safeParse(req.body);
   if(!parsed.success) throw new AppError('VALIDATION_ERROR',400,undefined,parsed.error.issues);
   const order=await transaction(async client=>{
-    const {rows}=await client.query('SELECT status,payment FROM orders WHERE id=$1 FOR UPDATE',[req.params.id]);
+    const {rows}=await client.query('SELECT status,payment,method,proof_file,proof_uploaded_at FROM orders WHERE id=$1 FOR UPDATE',[req.params.id]);
     if(!rows[0]) throw new AppError('NOT_FOUND',404);
     if(rows[0].status==='Cancelled') throw new AppError('CONFLICT',409,'Cancelled orders cannot be paid.');
     if(rows[0].payment!=='Paid') {
-      await client.query("UPDATE orders SET payment='Paid',method=$2,paid_at=now(),paid_by=$3 WHERE id=$1",[req.params.id,parsed.data.method,res.locals.identity!.subject]);
+      if (rows[0].method !== parsed.data.method) throw new AppError('CONFLICT',409,'Payment method cannot be changed.');
+      if (rows[0].method === 'QRIS' && !rows[0].proof_file) throw new AppError('CONFLICT',409,'QRIS payment proof is required.');
+      if (rows[0].method === 'QRIS' && parsed.data.proofUploadedAt !== rows[0].proof_uploaded_at?.toISOString())
+        throw new AppError('CONFLICT',409,'The QRIS proof changed. Review the latest screenshot before confirming.');
+      await client.query("UPDATE orders SET payment='Paid',paid_at=now(),paid_by=$2,status=CASE WHEN status='AwaitingVerification' THEN 'Confirmed' ELSE status END WHERE id=$1",[req.params.id,res.locals.identity!.subject]);
       await client.query('INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)',[randomUUID(),res.locals.identity!.subject,`${req.params.id}: payment recorded manually (${parsed.data.method}).`]);
     }
     return getOrder(req.params.id as string,undefined,client);

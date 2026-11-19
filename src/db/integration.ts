@@ -29,10 +29,12 @@ async function main() {
     await import('./orders');
   const { loadCatalog } = await import('./catalog');
   const { quote } = await import('../lib/checkout');
+  const { defaultSelection } = await import('../lib/customization');
   const { createOrderSchema } = await import('../schemas/createOrder');
   const customer = `test-${randomUUID()}`;
   const other = `test-${randomUUID()}`;
   const rolledBack = `test-${randomUUID()}`;
+  const bowlCustomer = `test-${randomUUID()}`;
   try {
     validateDatabaseConfig();
     const catalog = await loadCatalog();
@@ -45,12 +47,7 @@ async function main() {
           productId: product.id,
           quantity: 1,
           selection: {
-            kind: 'product',
-            baseId: product.customization.defaultBase,
-            temperature: 'Cold',
-            sweetness: 50,
-            toppings: [],
-            note: '',
+            ...defaultSelection(product),
           },
         },
       ],
@@ -68,6 +65,20 @@ async function main() {
     assert.equal(new Set(created.map((o) => o.id)).size, 2);
     assert.equal(new Set(created.map((o) => o.queue)).size, 2);
     const order = created[0];
+    const bowl = catalog.products.find((p) => p.id === 'tang-yuan-soy-bowl');
+    assert(bowl?.customization.includedFillings);
+    const bowlSelection = { ...defaultSelection(bowl), brothId: 'soy-milk', toppings: ['extra-black-sesame', 'extra-red-bean', 'extra-peanut'] };
+    const line = (counts: number[]) => ({ productId: bowl.id, quantity: 1, selection: {
+      ...bowlSelection, fillings: ['black-sesame', 'red-bean', 'peanut'].flatMap((id, i) => counts[i] ? [{ id, quantity: counts[i] }] : []),
+    } });
+    for (const counts of [[3, 0, 0], [2, 1, 0], [1, 1, 1]]) assert.equal(quote([line(counts)], false, 'Pickup', catalog).items[0].unitPrice, 40000);
+    for (const counts of [[2, 0, 0], [2, 1, 1]]) assert.throws(() => quote([line(counts)], false, 'Pickup', catalog), /exactly 3/);
+    assert.throws(() => quote([{ ...line([3, 0, 0]), selection: { ...line([3, 0, 0]).selection, toppings: ['extra-peanut', 'extra-peanut'] } }], false, 'Pickup', catalog), /one portion per choice/);
+    const customOrder = await createOrder({ ...input, requestKey: randomUUID(), items: [line([3, 0, 0]), line([1, 1, 1])] }, bowlCustomer);
+    const savedBowls = (await getOrder(customOrder.id, bowlCustomer)).items;
+    assert.equal(savedBowls.length, 2);
+    assert.notDeepEqual(savedBowls[0].selection.fillings, savedBowls[1].selection.fillings);
+    assert.equal(savedBowls[1].selection.toppings.length, 3);
     assert.equal((await createOrder(input,customer)).id,order.id);
     await assert.rejects(createOrder({...input,note:'Changed request'},customer));
     await assert.rejects(
@@ -138,10 +149,10 @@ async function main() {
         product.id,
       ]);
     });
+    await assert.rejects(advanceOrder(order.id, { status: 'Preparing' }));
+    await pool.query("UPDATE orders SET payment='Paid' WHERE id=$1",[order.id]);
     await advanceOrder(order.id, { status: 'Preparing' });
     await advanceOrder(order.id, { status: 'Ready' });
-    await assert.rejects(advanceOrder(order.id,{status:'Completed'}));
-    await pool.query("UPDATE orders SET payment='Paid' WHERE id=$1",[order.id]);
     const results = await Promise.allSettled([
       advanceOrder(order.id, { status: 'Completed' }),
       advanceOrder(order.id, { status: 'Completed' }),
@@ -163,7 +174,7 @@ async function main() {
     // Cleanup only rows owned by unique identities created by this test; never truncate tables.
     try {
       await transaction(async (client) => {
-        const ids = [customer, other, rolledBack];
+        const ids = [customer, other, rolledBack, bowlCustomer];
         await client.query(
           'DELETE FROM reward_grants WHERE customer_id = ANY($1::text[])',
           [ids],

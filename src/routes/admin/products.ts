@@ -5,14 +5,16 @@ import { productJson } from '../../db/catalog';
 import { AppError } from '../../lib/errors';
 
 const price = z.number().int().min(0).max(10000000);
+const imageRef = z.string().max(1000).regex(/^\/(?:images\/(?:[\w-]+\/)*[\w.-]+\.(?:png|jpe?g|webp)|api\/catalog-images\/[a-f0-9]{64})$/i, 'Choose a catalog image.');
 const choice = z
   .object({
-    id: z.string().min(1).max(100),
-    name: z.string().min(1).max(160),
+    id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(100),
+    name: z.string().trim().min(1).max(160),
     description: z.string().max(1000),
     price,
-    image: z.string().max(1000).optional(),
+    image: imageRef.optional(),
     badge: z.string().max(100).optional(),
+    portion: z.string().trim().max(60).optional(),
   })
   .strict();
 const uniqueChoices = z
@@ -22,6 +24,14 @@ const uniqueChoices = z
     (values) => new Set(values.map((v) => v.id)).size === values.length,
     'Duplicate choice IDs.',
   );
+const includedChoices = uniqueChoices.refine(
+  (choices) => choices.every((choice) => choice.price === 0), 'Included choices cannot add to the price.',
+);
+const fillingGroup = z.strictObject({
+  label: z.string().trim().min(1).max(80),
+  requiredTotal: z.number().int().min(1).max(20),
+  choices: includedChoices.refine((choices) => choices.length >= 1 && choices.length <= 20, 'Choose between 1 and 20 fillings.'),
+});
 const productSchema = z
   .object({
     id: z
@@ -33,7 +43,7 @@ const productSchema = z
     description: z.string().max(2000),
     category: z.string().min(1).max(80),
     price,
-    image: z.string().max(850000).refine(v => /^\/images\/[\w/.-]+$/.test(v) || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v), 'Invalid image.').optional(),
+    image: z.union([imageRef, z.string().max(850000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/)]).optional(),
     badge: z.string().max(100).optional(),
     tag: z.string().max(100).optional(),
     active: z.boolean().default(true),
@@ -50,7 +60,10 @@ const productSchema = z
         temperature: z.enum(['Cold', 'Warm']).optional(),
         defaultBase: z.string().optional(),
         bases: uniqueChoices,
-        toppings: uniqueChoices,
+        broths: includedChoices.optional(),
+        defaultBrothId: z.string().max(100).optional(),
+        includedFillings: fillingGroup.optional(),
+        toppings: uniqueChoices.refine((choices) => new Set(choices.map((choice) => choice.name.toLowerCase())).size === choices.length, 'Add-on names must be unique.'),
       })
       .strict()
       .refine(
@@ -65,6 +78,9 @@ const productSchema = z
     if(p.temperatures && (p.temperatures.length ? !p.temperatures.includes(p.customization.temperature as 'Cold'|'Warm') : p.customization.temperature!==undefined))fail('temperatures','Choose an allowed default temperature.');
     if(p.iceLevels?.length && (!p.customization.temperature || p.temperatures && !p.temperatures.includes('Cold') || !p.iceLevels.includes(p.defaultIce as 'No ice')))fail('defaultIce','Ice requires Cold and an allowed default.');
     if(p.maxToppings!==undefined && p.maxToppings>p.customization.toppings.length)fail('maxToppings','Maximum exceeds available toppings.');
+    const { broths, defaultBrothId, includedFillings } = p.customization;
+    if(defaultBrothId && !broths?.some((broth) => broth.id === defaultBrothId)) fail('customization', 'Choose an allowed default broth.');
+    if(p.id === 'tang-yuan-soy-bowl' && p.category === 'Soy Desserts' && includedFillings?.requiredTotal !== 3) fail('customization', 'Tangyuan Bowl must include exactly 3 pieces.');
   });
 
 const r = Router();
@@ -95,7 +111,7 @@ for (const method of ['post', 'put'] as const) {
       throw new AppError(
         'VALIDATION_ERROR',
         400,
-        undefined,
+        parsed.error.issues[0]?.message,
         parsed.error.issues,
       );
     const p = parsed.data;
@@ -130,7 +146,6 @@ for (const method of ['post', 'put'] as const) {
     if (!result.rowCount) throw new AppError('NOT_FOUND', 404);
     const { imageAlt, sugarLevels, defaultSugar, temperatures, iceLevels, defaultIce, maxToppings } = p;
     await client.query('UPDATE products SET options=$2,available=$3 WHERE id=$1',[p.id,JSON.stringify({imageAlt,sugarLevels,defaultSugar,temperatures,iceLevels,defaultIce,maxToppings}),p.available]);
-    if(p.id==='custom-bowl')await client.query("UPDATE settings SET value=jsonb_set(jsonb_set(value,'{bowlBases}',$1::jsonb),'{toppings}',$2::jsonb) WHERE key='customization'",[JSON.stringify(p.customization.bases),JSON.stringify(p.customization.toppings)]);
     });
     res.status(method === 'post' ? 201 : 200).json({ data: p });
   });

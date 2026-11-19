@@ -9,24 +9,6 @@ export async function seedDatabase() {
         'INSERT INTO categories(name, position) VALUES ($1,$2) ON CONFLICT DO NOTHING',
         [name, position],
       );
-    for (const [position, p] of seed.allProducts.entries())
-      await client.query(
-        `INSERT INTO products(id,name,short_name,description,category,price,image,badge,tag,customization,position)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
-        [
-          p.id,
-          p.name,
-          p.shortName,
-          p.description,
-          p.category,
-          p.price,
-          p.image,
-          p.badge,
-          p.tag,
-          JSON.stringify(p.customization),
-          position,
-        ],
-      );
     const settings = {
       customization: {
         bowlBases: seed.bowlBases,
@@ -55,8 +37,6 @@ export async function seedDatabase() {
         VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
         [v.code, v.title, v.description, v.discount, v.minimum],
       );
-    await client.query(`INSERT INTO products(id,name,short_name,description,category,price,image,customization,options)
-      VALUES ('custom-bowl','Build Your Bowl','Build Your Bowl','A bowl made your way','Soy Pudding',0,'/images/products/soy-pudding.png',$1,$2) ON CONFLICT DO NOTHING`,[JSON.stringify({temperature:'Warm',defaultBase:'pudding',bases:seed.bowlBases,toppings:seed.toppings}),JSON.stringify({sugarLevels:[0,25,50,75,100],defaultSugar:50,temperatures:['Cold','Warm'],iceLevels:[],defaultIce:null,maxToppings:4})]);
   });
   console.log(
     'Seed complete. Existing rows unchanged; no demo customers/orders created.',

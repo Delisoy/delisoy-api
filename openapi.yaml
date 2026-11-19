@@ -66,9 +66,56 @@ paths:
         '200': { description: OK }
         '400': { description: Validation error }
         '422': { description: Voucher invalid }
+  /checkout:
+    post:
+      summary: Lock a QRIS quote for this device, including guests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestKey, items, contact, expectedTotal]
+              properties:
+                requestKey: { type: string, format: uuid }
+                items: { type: array, items: { type: object } }
+                contact: { type: object }
+                expectedTotal: { type: integer, minimum: 1 }
+                method: { type: string, enum: [QRIS] }
+                voucher: { oneOf: [{ type: string }, { type: boolean, enum: [false] }] }
+                note: { type: string }
+      responses:
+        '201': { description: Draft and QRIS details }
+        '400': { description: Invalid checkout details }
+        '409': { description: Ordering closed, QRIS unavailable, or total changed }
+  /checkout/{id}/proof:
+    put:
+      summary: Save the payment screenshot on a checkout draft owned by this device
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        '200': { description: Proof saved; payment not yet verified }
+        '404': { description: Draft not found or not owned }
+        '409': { description: Draft expired or committed }
+  /checkout/{id}/commit:
+    post:
+      summary: Create an order awaiting verification, or return the same order on retry
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Saved order }
+        '400': { description: Missing payment proof }
+        '404': { description: Draft not found or not owned }
+        '409': { description: Draft expired }
   /orders:
     get:
-      summary: List authenticated user's own orders (401 until auth connected)
+      summary: List orders for this account or guest device
       parameters:
         - {
             name: limit,
@@ -84,7 +131,7 @@ paths:
             name: status,
             in: query,
             schema:
-              { type: string, enum: [Confirmed, Preparing, Ready, Completed] },
+              { type: string, enum: [AwaitingVerification, Confirmed, Preparing, Ready, Completed, Cancelled] },
           }
       responses:
         {
@@ -92,26 +139,6 @@ paths:
           '400': { description: Invalid query },
           '401': { description: Authentication required },
         }
-    post:
-      summary: Create order for authenticated user (401 until auth connected)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [items, contact]
-              properties:
-                items: { type: array, items: { type: object } }
-                contact: { type: object }
-                voucher: { type: string }
-                note: { type: string }
-      responses:
-        '201': { description: Created }
-        '401': { description: Authentication required }
-        '409': { description: Concurrent change; check state before retry }
-        '400': { description: Validation }
-        '422': { description: Empty bag / voucher }
   /orders/{id}:
     get:
       summary: Get authenticated user's own order
@@ -298,11 +325,19 @@ components:
         shortName: { type: string, minLength: 1, maxLength: 160 }
         description: { type: string, maxLength: 2000 }
         category: { type: string, minLength: 1, maxLength: 80 }
-        price: { type: integer, minimum: 0, maximum: 1000000 }
-        image: { type: string, maxLength: 1000 }
+        price: { type: integer, minimum: 0, maximum: 10000000 }
+        image: { type: string, maxLength: 850000 }
         badge: { type: string, maxLength: 100 }
         tag: { type: string, maxLength: 100 }
         active: { type: boolean, default: true }
+        available: { type: boolean, default: true }
+        imageAlt: { type: string, maxLength: 160 }
+        maxToppings: { type: integer, minimum: 0, maximum: 100 }
+        sugarLevels: { type: array, items: { type: integer, minimum: 0, maximum: 100 } }
+        defaultSugar: { type: integer, nullable: true }
+        temperatures: { type: array, items: { type: string, enum: [Cold, Warm] } }
+        iceLevels: { type: array, items: { type: string, enum: [No ice, Less ice, Regular ice, Extra ice] } }
+        defaultIce: { type: string, nullable: true }
         customization:
           type: object
           additionalProperties: false
@@ -310,6 +345,23 @@ components:
           properties:
             temperature: { type: string, enum: [Cold, Warm] }
             defaultBase: { type: string }
+            defaultBrothId: { type: string }
+            broths:
+              type: array
+              description: One broth per item when listed. All broth prices must be zero.
+              items: { $ref: '#/components/schemas/Choice' }
+            includedFillings:
+              type: object
+              additionalProperties: false
+              required: [label, requiredTotal, choices]
+              properties:
+                label: { type: string, maxLength: 80 }
+                requiredTotal: { type: integer, minimum: 1, maximum: 20 }
+                choices:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: { $ref: '#/components/schemas/Choice' }
             bases:
               {
                 type: array,
@@ -330,9 +382,10 @@ components:
         id: { type: string, minLength: 1, maxLength: 100 }
         name: { type: string, minLength: 1, maxLength: 160 }
         description: { type: string, maxLength: 1000 }
-        price: { type: integer, minimum: 0, maximum: 1000000 }
+        price: { type: integer, minimum: 0, maximum: 10000000 }
         image: { type: string, maxLength: 1000 }
         badge: { type: string, maxLength: 100 }
+        portion: { type: string, maxLength: 60 }
     ApiError:
       type: object
       required: [error]

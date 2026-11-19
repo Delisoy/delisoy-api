@@ -65,11 +65,12 @@ Setelah autentikasi dipasang: anonim mendapat 401, user biasa pada admin mendapa
 | POST   | `/api/admin/products`          | Tambah produk; ID unik, kategori sudah tersedia            |
 | PUT    | `/api/admin/products/:id`      | Ganti seluruh data produk; ID tidak boleh berubah          |
 | DELETE | `/api/admin/products/:id`      | Nonaktifkan produk; 204                                    |
+| POST   | `/api/admin/catalog-images`    | Unggah PNG, JPEG, atau WebP (maks. 600 KB); hasilnya path katalog publik |
 | GET    | `/api/admin/orders`            | Semua pesanan; limit/offset/status                         |
 | GET    | `/api/admin/orders/:id`        | Detail pesanan                                             |
 | PATCH  | `/api/admin/orders/:id/status` | `{ "action": "advance" }` atau `{ "status": "Preparing" }` |
 
-POST/PUT produk menerima bentuk produk dari API ditambah `active` opsional (default true). Harga produk/pilihan maksimum Rp1.000.000; pilihan harus memiliki ID unik. Field tidak dikenal ditolak. PUT adalah penggantian penuh; kirim `active` saat mempertahankan status nonaktif. Kategori/customization global/promo belum memiliki CRUD admin; datanya tetap persisten dan dapat disiapkan pemilik database. Tambahkan endpoint tersebut ketika kontrak web admin tersedia.
+POST/PUT produk menerima bentuk produk dari API ditambah `active` opsional (default true). Harga produk/pilihan maksimum Rp10.000.000; pilihan harus memiliki ID unik. Field tidak dikenal ditolak. PUT adalah penggantian penuh; kirim `active` saat mempertahankan status nonaktif. Kuah dan grup isian gratis disimpan per produk pada `customization`. Checkout menerima `selection.brothId`, `selection.fillings` berisi `{id, quantity}` dan `selection.toppings` berisi ID add-on unik; hitungan isian berlaku per item. Gambar opsi menyimpan path statis yang ada di kedua frontend atau path dari endpoint unggah, bukan data gambar di dalam JSON produk.
 
 ## Pemeriksaan
 

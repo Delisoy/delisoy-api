@@ -9,12 +9,16 @@ import * as seed from './data/seed';
 import type { Catalog } from './db/catalog';
 import type { Request, Response } from 'express';
 import { hashPassword, verifyPassword } from './routes/auth';
+import { draftSchema, whatsappPhone } from './schemas/createOrder';
 
 async function main() {
   process.env.CORS_ORIGINS='http://localhost:3000';
   const password=await hashPassword('test-password-123');
   assert(await verifyPassword('test-password-123',password));
   assert.equal(await verifyPassword('wrong-password-123',password),false);
+  for (const phone of ['0812 3456 7890', '+62 812-3456-7890', '6281234567890', '81234567890'])
+    assert.equal(whatsappPhone.parse(phone), '081234567890');
+  assert(!whatsappPhone.safeParse('abc081234567890').success);
   const catalog: Catalog = {
     products: seed.allProducts,
     categories: seed.categories,
@@ -37,6 +41,12 @@ async function main() {
       note: '',
     },
   };
+  const checkout = {
+    requestKey: '80ea6d7e-fcd7-49dd-b93a-ab52f88f70b1', items: [item],
+    contact: { name: 'Test buyer', phone: '+62 812-3456-7890' }, expectedTotal: 31000,
+  };
+  assert(draftSchema.safeParse({ ...checkout, method: 'QRIS' }).success);
+  assert(!draftSchema.safeParse({ ...checkout, method: 'Cash' }).success);
   // Default: menu price is final (no packaging, no tax).
   assert.equal(quote([item], 'SOYDAY5', 'Pickup', catalog).costs.total, 26000);
   // Switched on in admin: Rp2.000 packaging + 10% tax.
@@ -86,6 +96,7 @@ async function main() {
     assert(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/api`;
     assert.equal((await fetch(`${base}/health`)).status, 200);
+    assert.equal((await fetch(`${base}/orders`, { method: 'POST', headers: { Origin: 'http://localhost:3000' } })).status, 400);
     for (const path of [
       '/orders',
       '/loyalty/summary',
@@ -105,6 +116,12 @@ async function main() {
       401,
     );
     assert.equal((await fetch(`${base}/auth/logout`,{method:'POST',headers:{Origin:'https://attacker.example'}})).status,403);
+    const update = () => fetch(`${base}/auth/me`, {
+      method: 'PATCH',
+      headers: { Origin: 'http://localhost:3000', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Test Customer', phone: '081234567890' }),
+    });
+    assert.equal((await update()).status, 401);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
