@@ -1,0 +1,4 @@
+# Shell scripts and the compose stack run on Linux: keep LF line endings even when committed from Windows.
+*.sh text eol=lf
+deploy/** text eol=lf
+Dockerfile text eol=lf

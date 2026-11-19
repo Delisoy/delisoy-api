@@ -1,0 +1,66 @@
+name: Deploy API
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Local tag only (matches deploy/compose.yaml on the server); nothing is pushed to a registry.
+  IMAGE: ghcr.io/delisoy/delisoy-api:latest
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@12.21.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm test
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          if [ -n "$KNOWN_HOSTS" ]; then printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts; else ssh-keyscan -p "$PORT" "$HOST" > ~/.ssh/known_hosts; fi
+      - name: Send image to the server and restart api
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER || 'root' }}
+          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          # compose.yaml and scripts are versioned here; the server's .env and data stay untouched.
+          tar -C deploy -cf - compose.yaml bin | ssh -p "$PORT" "$USER@$HOST" "tar -C /opt/delisoy -xf - && chmod +x /opt/delisoy/bin/*.sh"
+          # Images go straight to the server over SSH (no registry, so no package storage limits).
+          docker save "$IMAGE" | gzip -1 | ssh -p "$PORT" "$USER@$HOST" 'gunzip | docker load'
+          ssh -p "$PORT" "$USER@$HOST" "/opt/delisoy/bin/deploy.sh api"

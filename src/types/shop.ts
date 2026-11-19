@@ -82,6 +82,10 @@ export interface Order {
   source: 'Preorder' | 'App_Onsite' | 'Cashier';
   payment: 'Unpaid' | 'Paid';
   method: 'QRIS' | 'Cash';
+  /** Set while a customer's payment screenshot waits for staff. */
+  paymentProof?: { uploadedAt: string };
+  /** Why staff rejected the last screenshot. */
+  paymentNote?: string;
   cancellationReason?: string;
   purchasedAt: string;
   items: CartItem[];

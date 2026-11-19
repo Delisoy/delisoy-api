@@ -47,6 +47,8 @@ Contoh konfigurasi lokal berikut memakai akun `postgres` yang tersedia saat inst
 
 Backend tidak membuat database, menjalankan migrasi, atau melakukan seed otomatis.
 
+**Alternatif tanpa instalasi PostgreSQL:** jika Docker Desktop tersedia, tambahkan `POSTGRES_PASSWORD=<password lokal>` ke `.env` (langkah 3) dan pakai password yang sama di `DATABASE_URL`, lalu jalankan `docker compose up -d --wait`. Pakai host `127.0.0.1` (bukan `localhost`) di `DATABASE_URL`, karena di Windows `localhost` dicoba lewat IPv6 dulu dan koneksi ke container bisa menggantung sampai timeout. File `docker-compose.yml` membuat database `delisoy` dengan PostgreSQL 17 di `localhost:5432`, dan datanya tetap tersimpan di volume Docker meskipun container dimatikan.
+
 ### 3. Siapkan `.env`
 
 Windows PowerShell, jika `.env` belum ada:

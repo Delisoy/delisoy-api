@@ -85,7 +85,7 @@ app.use(
         ? Number(err.status)
         : 500;
     if (status === 413)
-      return res.status(413).json(errorBody('VALIDATION_ERROR', 'Request exceeds 1 MB limit.'));
+      return res.status(413).json(errorBody('VALIDATION_ERROR', 'This file is too large. Choose a smaller screenshot.'));
     if (status === 400)
       return res
         .status(400)

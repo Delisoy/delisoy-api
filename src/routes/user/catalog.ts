@@ -1,5 +1,21 @@
 import { Router } from 'express';
-import { loadCatalog } from '../../db/catalog';
+import { loadCatalog as loadFreshCatalog } from '../../db/catalog';
+
+// Read-only catalog endpoints are hit by every open phone on a timer; share one
+// database read per few seconds. Admin changes show up within CATALOG_TTL_MS.
+// Pricing for orders still reads the database inside its own transaction.
+const CATALOG_TTL_MS = 3000;
+let cached: { at: number; value: ReturnType<typeof loadFreshCatalog> } | null = null;
+function loadCatalog() {
+  if (!cached || Date.now() - cached.at > CATALOG_TTL_MS) {
+    const value = loadFreshCatalog();
+    cached = { at: Date.now(), value };
+    value.catch(() => {
+      if (cached?.value === value) cached = null;
+    });
+  }
+  return cached.value;
+}
 import { AppError } from '../../lib/errors';
 import { MAX_BOWL_TOPPINGS } from '../../lib/customization';
 import { voucherValidateSchema } from '../../schemas/voucherValidate';

@@ -1,0 +1,111 @@
+# Delisoy production stack. Lives at /opt/delisoy/compose.yaml on the server.
+# Only web (3010) and admin (3020) are published, on 127.0.0.1, for the Cloudflare tunnel.
+name: delisoy
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+x-autoheal: &autoheal
+  autoheal: 'true'
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: delisoy
+      POSTGRES_USER: delisoy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    command: >-
+      postgres
+      -c shared_buffers=128MB
+      -c effective_cache_size=512MB
+      -c work_mem=4MB
+      -c max_connections=40
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    shm_size: 128mb
+    mem_limit: 512m
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U delisoy -d delisoy']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    labels: *autoheal
+    logging: *logging
+
+  api:
+    image: ${REGISTRY:-ghcr.io/delisoy}/delisoy-api:${API_TAG:-latest}
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: '3001'
+      DATABASE_URL: postgresql://delisoy:${POSTGRES_PASSWORD}@db:5432/delisoy
+      # The web/admin proxies verify same-site requests, then send these fixed origins.
+      CORS_ORIGINS: http://delisoy-web.internal,http://delisoy-admin.internal
+      NODE_OPTIONS: --max-old-space-size=256
+      # "Continue with Google" for members; empty hides the button.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    volumes:
+      - proofs:/app/data/proofs
+    mem_limit: 384m
+    labels: *autoheal
+    logging: *logging
+
+  web:
+    image: ${REGISTRY:-ghcr.io/delisoy}/delisoy-web:${WEB_TAG:-latest}
+    restart: always
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_URL: http://api:3001/api
+      API_ORIGIN: http://delisoy-web.internal
+      NODE_OPTIONS: --max-old-space-size=384
+    ports:
+      - '127.0.0.1:${WEB_PORT:-3010}:3000'
+    volumes:
+      - web-cache:/app/.next/cache
+    mem_limit: 640m
+    labels: *autoheal
+    logging: *logging
+
+  admin:
+    image: ${REGISTRY:-ghcr.io/delisoy}/delisoy-admin:${ADMIN_TAG:-latest}
+    restart: always
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_URL: http://api:3001/api
+      API_ORIGIN: http://delisoy-admin.internal
+      NODE_OPTIONS: --max-old-space-size=256
+    ports:
+      - '127.0.0.1:${ADMIN_PORT:-3020}:3002'
+    mem_limit: 448m
+    labels: *autoheal
+    logging: *logging
+
+  # Restarts any container whose healthcheck fails (Docker alone only restarts on exit).
+  autoheal:
+    image: willfarrell/autoheal:1.2.0
+    restart: always
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+      AUTOHEAL_INTERVAL: '10'
+      AUTOHEAL_START_PERIOD: '60'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 64m
+    logging: *logging
+
+volumes:
+  db-data:
+  web-cache:
+  proofs:

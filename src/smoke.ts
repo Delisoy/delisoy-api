@@ -37,7 +37,11 @@ async function main() {
       note: '',
     },
   };
-  assert.equal(quote([item], 'SOYDAY5', 'Pickup', catalog).costs.total, 30800);
+  // Default: menu price is final (no packaging, no tax).
+  assert.equal(quote([item], 'SOYDAY5', 'Pickup', catalog).costs.total, 26000);
+  // Switched on in admin: Rp2.000 packaging + 10% tax.
+  const withFees = { ...catalog, event: { ...catalog.event!, packagingFee: 2000, taxPercent: 10 } };
+  assert.equal(quote([item], 'SOYDAY5', 'Pickup', withFees).costs.total, 30800);
   assert.throws(() => quote([item], 'FAKE', 'Pickup', catalog));
   assert.throws(() =>
     createCartItem(

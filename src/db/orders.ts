@@ -7,7 +7,7 @@ import { quote } from '../lib/checkout';
 import { calculateSoyBeans } from '../lib/pricing';
 import { AppError } from '../lib/errors';
 import type { Order } from '../types/shop';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const statusSchema = z.enum(['Confirmed', 'Preparing', 'Ready', 'Completed','Cancelled']);
 export const orderQuerySchema = z.object({
@@ -45,6 +45,10 @@ export async function getOrder(
     source: o.source,
     payment: o.payment,
     method: o.method,
+    paymentProof: o.proof_uploaded_at
+      ? { uploadedAt: o.proof_uploaded_at.toISOString() }
+      : undefined,
+    paymentNote: o.proof_note ?? undefined,
     cancellationReason: o.cancellation_reason ?? undefined,
     purchasedAt: o.created_at.toISOString(),
     items: o.items,
@@ -63,6 +67,63 @@ export async function getOrder(
     rewardBeans: o.reward_beans,
     rewardsGranted: o.rewards_granted,
   };
+}
+
+/** Customer attaches a payment screenshot; replaces any earlier one. Returns the old file to delete. */
+export async function setPaymentProof(id: string, owner: string, file: string) {
+  return transaction(async (client) => {
+    const { rows } = await client.query(
+      'SELECT status, payment, proof_file FROM orders WHERE id=$1 AND customer_id=$2 FOR UPDATE',
+      [id, owner],
+    );
+    if (!rows[0]) throw new AppError('NOT_FOUND', 404, 'Order not found.');
+    if (rows[0].status === 'Cancelled')
+      throw new AppError('CONFLICT', 409, 'This order was cancelled.');
+    if (rows[0].payment === 'Paid')
+      throw new AppError('CONFLICT', 409, 'This order is already paid.');
+    await client.query(
+      'UPDATE orders SET proof_file=$2, proof_uploaded_at=now(), proof_note=NULL WHERE id=$1',
+      [id, file],
+    );
+    return {
+      order: await getOrder(id, owner, client),
+      previous: rows[0].proof_file as string | null,
+    };
+  });
+}
+
+export async function proofFile(id: string, owner?: string) {
+  const { rows } = await pool.query(
+    'SELECT proof_file FROM orders WHERE id=$1 AND ($2::text IS NULL OR customer_id=$2)',
+    [id, owner ?? null],
+  );
+  if (!rows[0]) throw new AppError('NOT_FOUND', 404, 'Order not found.');
+  return rows[0].proof_file as string | null;
+}
+
+/** Staff could not match the screenshot to a payment; the customer is asked to upload again. */
+export async function rejectPaymentProof(id: string, reason: string, actor: string) {
+  return transaction(async (client) => {
+    const { rows } = await client.query(
+      'SELECT payment, proof_file FROM orders WHERE id=$1 FOR UPDATE',
+      [id],
+    );
+    if (!rows[0]) throw new AppError('NOT_FOUND', 404, 'Order not found.');
+    if (rows[0].payment === 'Paid')
+      throw new AppError('CONFLICT', 409, 'This order is already paid.');
+    await client.query(
+      'UPDATE orders SET proof_file=NULL, proof_uploaded_at=NULL, proof_note=$2 WHERE id=$1',
+      [id, reason],
+    );
+    await client.query(
+      'INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)',
+      [randomUUID(), actor, `${id}: payment screenshot rejected (${reason}).`],
+    );
+    return {
+      order: await getOrder(id, undefined, client),
+      previous: rows[0].proof_file as string | null,
+    };
+  });
 }
 
 export async function listOrders(

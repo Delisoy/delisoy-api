@@ -13,6 +13,7 @@ const eventSchema = z.object({
   deadline:z.string().refine(v=>!v || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(v) && Number.isFinite(Date.parse(v)),'Deadline must include timezone.'),
   period:z.enum(['Preorder_Open','Preorder_Closed','Bazar_Open','Closed']),
   paymentDeadline:z.string().max(300).optional(),qrisImage:z.string().max(850000).refine(v=>!v || /^\/images\/[\w/.-]+$/.test(v) || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v)).optional(),merchantName:z.string().max(80).optional(),
+  packagingFee:z.number().int().min(0).max(1000000).optional(),taxPercent:z.number().min(0).max(100).optional(),
 }).strict().refine(e=>!e.date || !e.deadline || e.deadline.slice(0,10)<=e.date,'Deadline must be on or before event date.');
 const r = Router();
 r.put('/event',async(req,res)=>{

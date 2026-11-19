@@ -1,0 +1,22 @@
+# PostgreSQL lokal untuk development. Password dibaca dari POSTGRES_PASSWORD di .env.
+# Jalankan: docker compose up -d   (Docker Desktop harus sudah menyala)
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: delisoy
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Isi POSTGRES_PASSWORD di .env}
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - delisoy-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d delisoy']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  delisoy-db:

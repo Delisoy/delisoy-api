@@ -1,13 +1,17 @@
 import { Router } from 'express';
 import { requireAdmin } from '../../middleware/auth';
+import { z } from 'zod';
 import {
   getOrder,
   listOrders,
+  proofFile,
+  rejectPaymentProof,
   advanceOrder,
   orderQuerySchema,
   statusPatchSchema,
 } from '../../db/orders';
 import { AppError } from '../../lib/errors';
+import { readProof, removeProof } from '../../lib/proofs';
 import products from './products';
 import operations from './operations';
 
@@ -24,6 +28,26 @@ r.get('/orders', async (req, res) => {
 r.get('/orders/:id', async (req, res) =>
   res.json({ data: await getOrder(req.params.id) }),
 );
+r.get('/orders/:id/payment-proof', async (req, res) => {
+  const proof = await readProof(await proofFile(String(req.params.id)));
+  res.set({ 'Content-Type': proof.type, 'Cache-Control': 'private, no-store' });
+  res.send(proof.data);
+});
+r.post('/orders/:id/payment-proof/reject', async (req, res) => {
+  const parsed = z
+    .object({ reason: z.string().trim().min(2).max(200) })
+    .strict()
+    .safeParse(req.body);
+  if (!parsed.success)
+    throw new AppError('VALIDATION_ERROR', 400, 'Tell the customer why (2–200 characters).', parsed.error.issues);
+  const { order, previous } = await rejectPaymentProof(
+    String(req.params.id),
+    parsed.data.reason,
+    res.locals.identity!.subject,
+  );
+  await removeProof(previous);
+  res.json({ data: order });
+});
 r.patch('/orders/:id/status', async (req, res) => {
   const parsed = statusPatchSchema.safeParse(req.body);
   if (!parsed.success)

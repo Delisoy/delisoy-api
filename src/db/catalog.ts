@@ -17,7 +17,7 @@ export interface Catalog {
   promotions: typeof promotions;
   rewards: typeof rewards;
   loyaltyRules: { target: number; stampTarget: number; tier: string };
-  event?: { name: string; location: string; date: string; pickup: string; deadline: string; period: string; paymentDeadline?: string; qrisImage?: string; merchantName?: string };
+  event?: { name: string; location: string; date: string; pickup: string; deadline: string; period: string; paymentDeadline?: string; qrisImage?: string; merchantName?: string; packagingFee?: number; taxPercent?: number };
   vouchers: {
     code: string;
     title: string;
