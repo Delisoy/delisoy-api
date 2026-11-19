@@ -6,6 +6,7 @@ import { loadCatalog as loadFreshCatalog } from '../../db/catalog';
 // Pricing for orders still reads the database inside its own transaction.
 const CATALOG_TTL_MS = 3000;
 let cached: { at: number; value: ReturnType<typeof loadFreshCatalog> } | null = null;
+export function invalidateCatalog() { cached = null; }
 function loadCatalog() {
   if (!cached || Date.now() - cached.at > CATALOG_TTL_MS) {
     const value = loadFreshCatalog();

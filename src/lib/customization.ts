@@ -39,7 +39,7 @@ export function createCartItem(
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99)
     throw new Error('Choose a quantity between 1 and 99.');
   const product = allProducts.find((item) => item.id === productId);
-  if (product?.available === false) throw new Error('This product is sold out.');
+  if (product?.available === false) throw new Error(`${product.name} is sold out. Remove it from your bag and try again.`);
   const bowl = selection.kind === 'bowl';
   if (bowl ? productId !== 'custom-bowl' || !product : !product || productId === 'custom-bowl')
     throw new Error('This product is no longer on the menu.');

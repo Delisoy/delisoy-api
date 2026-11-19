@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool, transaction } from '../../db/pool';
 import { productJson } from '../../db/catalog';
 import { AppError } from '../../lib/errors';
+import { invalidateCatalog } from '../user/catalog';
 
 const price = z.number().int().min(0).max(10000000);
 const imageRef = z.string().max(1000).regex(/^\/(?:images\/(?:[\w-]+\/)*[\w.-]+\.(?:png|jpe?g|webp)|api\/catalog-images\/[a-f0-9]{64})$/i, 'Choose a catalog image.');
@@ -47,7 +48,7 @@ const productSchema = z
     badge: z.string().max(100).optional(),
     tag: z.string().max(100).optional(),
     active: z.boolean().default(true),
-    available: z.boolean().default(true),
+    available: z.boolean().optional(),
     imageAlt: z.string().max(160).default(''),
     sugarLevels: z.array(z.number().int().min(0).max(100)).max(101).optional(),
     defaultSugar: z.number().int().min(0).max(100).nullable().optional(),
@@ -145,17 +146,27 @@ for (const method of ['post', 'put'] as const) {
           );
     if (!result.rowCount) throw new AppError('NOT_FOUND', 404);
     const { imageAlt, sugarLevels, defaultSugar, temperatures, iceLevels, defaultIce, maxToppings } = p;
-    await client.query('UPDATE products SET options=$2,available=$3 WHERE id=$1',[p.id,JSON.stringify({imageAlt,sugarLevels,defaultSugar,temperatures,iceLevels,defaultIce,maxToppings}),p.available]);
+    await client.query('UPDATE products SET options=$2,available=COALESCE($3,available) WHERE id=$1',[p.id,JSON.stringify({imageAlt,sugarLevels,temperatures,defaultSugar,iceLevels,defaultIce,maxToppings}),p.available]);
     });
+    invalidateCatalog();
     res.status(method === 'post' ? 201 : 200).json({ data: p });
   });
 }
+r.patch('/:id/availability', async (req, res) => {
+  const parsed = z.strictObject({ available: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Choose Available or Sold out.');
+  const { rows } = await pool.query('UPDATE products SET available=$2 WHERE id=$1 RETURNING available', [req.params.id, parsed.data.available]);
+  if (!rows[0]) throw new AppError('NOT_FOUND', 404);
+  invalidateCatalog();
+  res.json({ data: rows[0] });
+});
 r.delete('/:id', async (req, res) => {
   const result = await pool.query(
     'UPDATE products SET active = false WHERE id = $1',
     [req.params.id],
   );
   if (!result.rowCount) throw new AppError('NOT_FOUND', 404);
+  invalidateCatalog();
   res.status(204).end();
 });
 export default r;
