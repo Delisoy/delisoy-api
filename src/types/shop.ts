@@ -96,6 +96,7 @@ export interface Order {
   /** Why staff rejected the last screenshot. */
   paymentNote?: string;
   cancellationReason?: string;
+  statusBeforeCancellation?: 'AwaitingVerification' | 'Confirmed' | 'Preparing' | 'Ready';
   purchasedAt: string;
   items: CartItem[];
   total: number;

@@ -150,9 +150,23 @@ async function main() {
       ]);
     });
     await assert.rejects(advanceOrder(order.id, { status: 'Preparing' }));
-    await pool.query("UPDATE orders SET payment='Paid' WHERE id=$1",[order.id]);
+    await advanceOrder(order.id, { status: 'Cancelled', cancellationReason: 'Test cancellation', expectedStatus: 'Confirmed' }, customer);
+    const unpaidRestored = await advanceOrder(order.id, { action: 'restore' }, customer);
+    assert.equal(unpaidRestored.status, 'AwaitingVerification');
+    assert.equal(unpaidRestored.cancellationReason, undefined);
+    assert.deepEqual(unpaidRestored.items, order.items);
+    await assert.rejects(advanceOrder(order.id, { action: 'restore' }));
+    await pool.query("UPDATE orders SET payment='Paid', status='Confirmed' WHERE id=$1",[order.id]);
     await advanceOrder(order.id, { status: 'Preparing' });
     await advanceOrder(order.id, { status: 'Ready' });
+    await assert.rejects(advanceOrder(order.id, { status: 'Cancelled', cancellationReason: 'Stale state', expectedStatus: 'Preparing' }));
+    const cancelled = await advanceOrder(order.id, { status: 'Cancelled', cancellationReason: 'Test paid cancellation', expectedStatus: 'Ready' }, customer);
+    assert.equal(cancelled.statusBeforeCancellation, 'Ready');
+    await assert.rejects(advanceOrder(order.id, { action: 'restore' }));
+    const restored = await advanceOrder(order.id, { action: 'restore', paymentNotRefunded: true }, customer);
+    assert.equal(restored.status, 'Ready');
+    assert.equal(restored.payment, 'Paid');
+    assert.equal(restored.total, order.total);
     const results = await Promise.allSettled([
       advanceOrder(order.id, { status: 'Completed' }),
       advanceOrder(order.id, { status: 'Completed' }),
@@ -167,6 +181,7 @@ async function main() {
     );
     assert.deepEqual(loyalty.rows[0], { beans: order.rewardBeans, stamps: 1 });
     await assert.rejects(advanceOrder(order.id, { action: 'advance' }));
+    await assert.rejects(advanceOrder(order.id, { status: 'Cancelled', cancellationReason: 'Already collected' }));
     console.log(
       'Database checks passed: persistence, ownership, unique queues, rollback, snapshots, catalog changes, reward concurrency.',
     );
@@ -175,6 +190,7 @@ async function main() {
     try {
       await transaction(async (client) => {
         const ids = [customer, other, rolledBack, bowlCustomer];
+        await client.query('DELETE FROM audit_events WHERE actor=ANY($1::text[])', [ids]);
         await client.query(
           'DELETE FROM reward_grants WHERE customer_id = ANY($1::text[])',
           [ids],

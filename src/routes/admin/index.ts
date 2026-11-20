@@ -37,7 +37,7 @@ r.get('/orders/:id/payment-proof', async (req, res) => {
 });
 r.post('/orders/:id/payment-proof/reject', async (req, res) => {
   const parsed = z
-    .object({ reason: z.string().trim().min(2).max(200) })
+    .object({ reason: z.string().trim().min(2).max(200), proofUploadedAt: z.iso.datetime().optional() })
     .strict()
     .safeParse(req.body);
   if (!parsed.success)
@@ -46,6 +46,7 @@ r.post('/orders/:id/payment-proof/reject', async (req, res) => {
     String(req.params.id),
     parsed.data.reason,
     res.locals.identity!.subject,
+    parsed.data.proofUploadedAt,
   );
   await removeProof(previous);
   res.json({ data: order });
@@ -54,6 +55,6 @@ r.patch('/orders/:id/status', async (req, res) => {
   const parsed = statusPatchSchema.safeParse(req.body);
   if (!parsed.success)
     throw new AppError('VALIDATION_ERROR', 400, undefined, parsed.error.issues);
-  res.json({ data: await advanceOrder(req.params.id, parsed.data) });
+  res.json({ data: await advanceOrder(req.params.id, parsed.data, res.locals.identity!.subject) });
 });
 export default r;

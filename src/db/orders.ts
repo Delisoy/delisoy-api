@@ -18,7 +18,8 @@ export const orderQuerySchema = z.object({
 export const statusPatchSchema = z.union([
   z.object({ action: z.literal('advance') }).strict(),
   z.object({ status: z.enum(['Confirmed','Preparing','Ready','Completed']) }).strict(),
-  z.object({ status: z.literal('Cancelled'), cancellationReason: z.string().trim().min(2).max(200) }).strict(),
+  z.object({ status: z.literal('Cancelled'), cancellationReason: z.string().trim().min(2).max(200), expectedStatus: statusSchema.optional() }).strict(),
+  z.object({ action: z.literal('restore'), paymentNotRefunded: z.boolean().optional() }).strict(),
 ]);
 
 export async function getOrder(
@@ -51,6 +52,7 @@ export async function getOrder(
       : undefined,
     paymentNote: o.proof_note ?? undefined,
     cancellationReason: o.cancellation_reason ?? undefined,
+    statusBeforeCancellation: owner === undefined && o.status === 'Cancelled' ? o.status_before_cancellation ?? undefined : undefined,
     purchasedAt: o.created_at.toISOString(),
     items: o.items,
     total: o.total,
@@ -105,15 +107,17 @@ export async function proofFile(id: string, owner?: string) {
 }
 
 /** Staff could not match the screenshot to a payment; the customer is asked to upload again. */
-export async function rejectPaymentProof(id: string, reason: string, actor: string) {
+export async function rejectPaymentProof(id: string, reason: string, actor: string, uploadedAt?: string) {
   return transaction(async (client) => {
     const { rows } = await client.query(
-      'SELECT status, payment, proof_file FROM orders WHERE id=$1 FOR UPDATE',
+      'SELECT status, payment, proof_file, proof_uploaded_at FROM orders WHERE id=$1 FOR UPDATE',
       [id],
     );
     if (!rows[0]) throw new AppError('NOT_FOUND', 404, 'Order not found.');
     if (rows[0].payment === 'Paid' || rows[0].status === 'Cancelled' || !rows[0].proof_file)
       throw new AppError('CONFLICT', 409, 'There is no pending proof to reject.');
+    if (uploadedAt && rows[0].proof_uploaded_at?.toISOString() !== uploadedAt)
+      throw new AppError('CONFLICT', 409, 'The QRIS proof changed. Review the latest screenshot first.');
     await client.query(
       'UPDATE orders SET proof_file=NULL, proof_uploaded_at=NULL, proof_note=$2 WHERE id=$1',
       [id, reason],
@@ -255,6 +259,7 @@ export async function insertOrder(
 export async function advanceOrder(
   id: string,
   patch: z.infer<typeof statusPatchSchema>,
+  actor?: string,
 ) {
   return transaction(async (client) => {
     const { rows } = await client.query(
@@ -263,6 +268,17 @@ export async function advanceOrder(
     );
     const order = rows[0];
     if (!order) throw new AppError('NOT_FOUND', 404, 'Order not found.');
+    if ('action' in patch && patch.action === 'restore') {
+      if (order.status !== 'Cancelled') throw new AppError('CONFLICT', 409, 'Only cancelled orders can be restored.');
+      const paid = order.payment === 'Paid';
+      if (paid && !patch.paymentNotRefunded) throw new AppError('VALIDATION_ERROR', 400, 'Confirm that the payment has not been refunded.');
+      const target = paid && ['Preparing', 'Ready'].includes(order.status_before_cancellation)
+        ? order.status_before_cancellation : paid || order.method === 'Cash' ? 'Confirmed' : 'AwaitingVerification';
+      await client.query('UPDATE orders SET status=$2, cancellation_reason=NULL, status_before_cancellation=NULL WHERE id=$1', [id, target]);
+      if (actor) await client.query('INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)',
+        [randomUUID(), actor, `${id}: restored to ${target}. Previous cancellation: ${order.cancellation_reason ?? 'no reason recorded'}.`]);
+      return getOrder(id, undefined, client);
+    }
     const flow: Record<string, string> = {
       Confirmed: 'Preparing',
       Preparing: 'Ready',
@@ -270,6 +286,8 @@ export async function advanceOrder(
     };
     const target = 'action' in patch ? flow[order.status] : patch.status;
     const cancel = target === 'Cancelled' && !['Completed','Cancelled'].includes(order.status);
+    if (cancel && 'expectedStatus' in patch && patch.expectedStatus && patch.expectedStatus !== order.status)
+      throw new AppError('CONFLICT', 409, 'Order status changed. Review it before cancelling.');
     if (cancel && (!('cancellationReason' in patch) || !patch.cancellationReason)) throw new AppError('VALIDATION_ERROR',400,'Cancellation reason required.');
     if (target === 'Completed' && order.payment !== 'Paid') throw new AppError('CONFLICT',409,'Record payment before completing this order.');
     if (!cancel && order.method === 'QRIS' && order.payment !== 'Paid')
@@ -280,7 +298,11 @@ export async function advanceOrder(
       id,
       target,
     ]);
-    if (cancel) await client.query('UPDATE orders SET cancellation_reason=$2 WHERE id=$1',[id,'cancellationReason' in patch ? patch.cancellationReason : '']);
+    if (cancel && 'cancellationReason' in patch) {
+      await client.query('UPDATE orders SET cancellation_reason=$2, status_before_cancellation=$3 WHERE id=$1', [id, patch.cancellationReason, order.status]);
+      if (actor) await client.query('INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)',
+        [randomUUID(), actor, `${id}: cancelled (${patch.cancellationReason}).`]);
+    }
     if (target === 'Completed' && order.source !== 'Cashier') {
       const grant = await client.query(
         `INSERT INTO reward_grants(order_id,customer_id,beans)
@@ -299,5 +321,5 @@ export async function advanceOrder(
       );
     }
     return getOrder(id, undefined, client);
-  });
+  }, 'READ COMMITTED');
 }
