@@ -27,18 +27,20 @@ const eventExists = async (db: PoolClient, id: string | null) => {
 };
 
 async function targets(db: Pick<PoolClient, 'query'>) {
-  const { rows } = await db.query<{ id: string; name: string; customization: { toppings?: { id: string; name: string }[]; bases?: { id: string; name: string }[]; broths?: { id: string; name: string }[]; includedFillings?: { choices?: { id: string; name: string }[] } } }>('SELECT id,name,customization FROM products ORDER BY name,id');
-  const entries = new Map<string, { key: string; name: string; kind: string; product: string | null; options?: string[] }>();
+  const { rows } = await db.query<{ id: string; name: string; price: number; customization: { toppings?: { id: string; name: string; price: number; portion?: string }[]; bases?: { id: string; name: string }[]; broths?: { id: string; name: string }[]; includedFillings?: { choices?: { id: string; name: string }[] } } }>('SELECT id,name,price,customization FROM products WHERE active ORDER BY name,id');
+  const entries = new Map<string, { key: string; name: string; kind: string; product: string | null; options?: string[]; price?: number | null; portion?: string; defaultIncluded?: string[] }>();
   for (const row of rows) {
     const options: string[] = [];
     const c = row.customization;
     for (const [kind, choices] of [['Base', c.bases], ['Broth', c.broths], ['Filling', c.includedFillings?.choices], ['Add-on', c.toppings]] as const) for (const option of choices ?? []) {
       const key = costKey(kind, option.id, kind === 'Add-on' ? undefined : row.id);
-      entries.set(key, { key, name: option.name, kind, product: kind === 'Add-on' ? null : row.name });
+      const priced = option as { price?: number; portion?: string };
+      const existing = entries.get(key);
+      entries.set(key, { key, name: option.name, kind, product: kind === 'Add-on' ? null : row.name, price: kind === 'Add-on' && existing && existing.price !== priced.price ? null : priced.price, portion: priced.portion });
       options.push(key);
     }
     const key = costKey('Product', row.id);
-    entries.set(key, { key, name: row.name, kind: 'Product', product: null, options });
+    entries.set(key, { key, name: row.name, kind: 'Product', product: null, options, price: row.price, defaultIncluded: options.filter(key => ['Broth','Filling'].includes(JSON.parse(key)[0])) });
   }
   const snapshots = await db.query<{ key: string; name: string; kind: string; id: string }>(`SELECT DISTINCT ON (p->>'key') p->>'key' AS key,p->>'name' AS name,p->>'kind' AS kind,i.product_id AS id FROM order_items i CROSS JOIN LATERAL jsonb_array_elements(i.finance_components) p ORDER BY p->>'key',i.id`);
   for (const part of snapshots.rows) if (!entries.has(part.key)) entries.set(part.key, { key: part.key, name: part.name, kind: part.kind, product: part.kind === 'Product' || part.kind === 'Add-on' ? null : part.id });
@@ -53,24 +55,30 @@ r.get('/', async (req, res) => { res.set('Cache-Control', 'private, no-store').j
 r.get('/settings', async (_req, res) => {
   const data = await transaction(async db => {
     const entries = await targets(db);
-    const { rows: versions } = await db.query('SELECT id,cost_key AS key,effective_on::text AS "effectiveOn",amount,included,evidence FROM finance_hpp ORDER BY effective_on DESC,id');
+    const { rows: versions } = await db.query('SELECT id,cost_key AS key,effective_on::text AS "effectiveOn",amount,included,evidence,inactive,components FROM finance_hpp ORDER BY effective_on DESC,created_at DESC,id DESC');
+    const { rows: latest } = await db.query('SELECT DISTINCT ON (cost_key) cost_key AS key,id FROM finance_hpp ORDER BY cost_key,created_at DESC,id DESC');
     const { rows: events } = await db.query('SELECT id,name,event_date::text AS day,active FROM finance_events ORDER BY event_date DESC,id');
     const references = referenceRows.map(([name, amount, kind, id]) => ({ name, amount, key: entries.has(costKey(kind, id)) ? costKey(kind, id) : null }));
-    return { targets: [...entries.values()], versions, events, references };
+    return { targets: [...entries.values()].filter(x => ['Product','Add-on'].includes(x.kind) && x.price !== undefined), versions, events, references, revisions: Object.fromEntries(latest.map(x => [x.key,x.id])) };
   });
   res.json({ data });
 });
 r.post('/hpp', async (req, res) => {
-  const input = parse(z.strictObject({ key: text(1, 400), effectiveOn: date, amount: amount.max(100000000), included: z.array(text(1, 400)).max(100), evidence: ref }), req.body);
+  const input = parse(z.strictObject({ key: text(1, 400), effectiveOn: date, amount: amount.max(100000000), included: z.array(text(1, 400)).max(100), evidence: ref.optional(), expectedVersion: uuid.nullable().optional() }), req.body);
   const actor = res.locals.identity!.subject;
   const id = randomUUID();
   await transaction(async db => {
     const item = (await targets(db)).get(input.key);
     if (!item || input.included.some(key => !item.options?.includes(key))) throw new AppError('VALIDATION_ERROR', 400, 'Choose a valid catalog item and its bundled options.');
-    const saved = await db.query('INSERT INTO finance_hpp(id,cost_key,effective_on,amount,included,evidence,actor) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (cost_key,effective_on) DO NOTHING', [id, input.key, input.effectiveOn, input.amount, [...new Set(input.included)], input.evidence, actor]);
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`product-hpp:${input.key}`]);
+    if (input.expectedVersion !== undefined) {
+      const { rows: [latest] } = await db.query('SELECT id FROM finance_hpp WHERE cost_key=$1 ORDER BY created_at DESC,id DESC LIMIT 1', [input.key]);
+      if ((latest?.id ?? null) !== input.expectedVersion) throw conflict('HPP changed. Refresh the costs and try again.');
+    } else if ((await db.query('SELECT 1 FROM finance_hpp WHERE cost_key=$1 AND effective_on=$2', [input.key,input.effectiveOn])).rowCount) throw conflict('A version already exists on that date. Choose another effective date.');
+    const saved = await db.query('INSERT INTO finance_hpp(id,cost_key,effective_on,amount,included,evidence,actor,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())', [id, input.key, input.effectiveOn, input.amount, [...new Set(input.included)], input.evidence ?? 'Saved through Finance Master HPP', actor]);
     if (!saved.rowCount) throw conflict('A version already exists on that date. Choose another effective date.');
     await audit(db, actor, `Finance HPP version ${id} for ${item.name}`);
-  });
+  }, 'READ COMMITTED');
   res.status(201).json({ data: { id } });
 });
 r.post('/events', async (req, res) => {

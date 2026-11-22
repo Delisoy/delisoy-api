@@ -11,8 +11,8 @@ export async function snapshotOrderCosts(client: PoolClient, id: string, day: st
   const { rows: lines } = await client.query<{ id: string; finance_components: Part[] }>('SELECT id, finance_components FROM order_items WHERE order_id=$1 AND finance_components IS NOT NULL AND finance_costs IS NULL', [id]);
   if (!lines.length) return;
   const keys = [...new Set(lines.flatMap(line => line.finance_components.map(part => part.key)))];
-  const { rows } = await client.query<Cost & { key: string }>(`SELECT DISTINCT ON (cost_key) cost_key AS key, id AS version, amount, included FROM finance_hpp WHERE cost_key=ANY($1::text[]) AND effective_on <= $2::date ORDER BY cost_key, effective_on DESC`, [keys, day]);
-  const versions = new Map(rows.map(({ key, ...cost }) => [key, cost]));
+  const { rows } = await client.query<Cost & { key: string; inactive: boolean }>(`SELECT DISTINCT ON (cost_key) cost_key AS key, id AS version, amount, included,inactive FROM finance_hpp WHERE cost_key=ANY($1::text[]) AND effective_on <= $2::date ORDER BY cost_key, effective_on DESC,created_at DESC,id DESC`, [keys, day]);
+  const versions = new Map(rows.filter(x => !x.inactive).map(({ key, ...cost }) => [key, cost]));
   await client.query('UPDATE order_items i SET finance_costs=v.costs FROM jsonb_to_recordset($1::jsonb) AS v(id uuid, costs jsonb) WHERE i.id=v.id AND i.finance_costs IS NULL', [JSON.stringify(lines.map(line => ({ id: line.id, costs: applyCosts(line.finance_components, versions) })))]);
 }
 
@@ -21,25 +21,14 @@ export const reviewScope = ({ from, to, event }: FinanceQuery) => JSON.stringify
 type ReportSale = Omit<Sale, 'items'> & { items: (Sale['items'][number] & { components: Part[] | null; selection: unknown })[] };
 
 async function estimateOpenCosts(client: PoolClient, sales: ReportSale[]) {
-  const pending = sales.flatMap(sale => sale.items.filter(item => !item.parts).map(item => ({ item, day: sale.day!, parts: item.components ?? legacyParts(item, item.selection) })));
+  const pending = sales.flatMap(sale => sale.items.filter(item => !item.parts).map(item => ({ item, parts: item.components ?? legacyParts(item, item.selection) })));
   const keys = [...new Set(pending.flatMap(({ parts }) => parts?.map(part => part.key) ?? []))];
   if (!keys.length) return 0;
-  const { rows } = await client.query<Cost & { key: string; day: string }>(`SELECT cost_key AS key, id AS version, effective_on::text AS day, amount, included FROM finance_hpp WHERE cost_key=ANY($1::text[]) AND effective_on <= $2::date ORDER BY effective_on DESC`, [keys, businessDay()]);
-  const options = new Map<string, typeof rows>();
-  for (const version of rows) {
-    const versions = options.get(version.key) ?? [];
-    versions.push(version);
-    options.set(version.key, versions);
-  }
+  const { rows } = await client.query<Cost & { key: string; inactive: boolean }>(`SELECT DISTINCT ON (cost_key) cost_key AS key, id AS version, amount, included,inactive FROM finance_hpp WHERE cost_key=ANY($1::text[]) AND effective_on <= $2::date ORDER BY cost_key,effective_on DESC,created_at DESC,id DESC`, [keys, businessDay()]);
+  const costs = new Map(rows.filter(x => !x.inactive).map(({ key, ...cost }) => [key, cost]));
   let estimated = 0;
-  for (const { item, day, parts } of pending) {
+  for (const { item, parts } of pending) {
     if (!parts) continue;
-    const costs = new Map<string, Cost>();
-    for (const part of parts) {
-      const versions = options.get(part.key);
-      const version = versions?.find(version => version.day <= day) ?? versions?.[0];
-      if (version) costs.set(part.key, version);
-    }
     item.parts = applyCosts(parts, costs);
     estimated++;
   }
