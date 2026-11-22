@@ -31,7 +31,7 @@ r.post('/quote', async (req, res) => {
   const { items, voucher, orderType } = parsed.data;
   const result = quote(items, voucher || false, orderType, await loadCatalog());
   res.json({
-    data: { ...result, items: result.items.map(({ id, ...item }) => item) },
+    data: { ...result, items: result.items.map(({ id, financeParts, ...item }) => item) },
   });
 });
 export default r;

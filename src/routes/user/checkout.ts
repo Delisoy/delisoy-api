@@ -9,6 +9,7 @@ import { AppError } from '../../lib/errors';
 import { removeProof, saveProof } from '../../lib/proofs';
 import { draftSchema } from '../../schemas/createOrder';
 import { issueGuest } from '../auth';
+import { activeFinanceEvent } from '../../db/finance';
 
 const r = Router();
 const lifetime = 30 * 60_000;
@@ -16,11 +17,11 @@ const recovery = 24 * 60 * 60_000;
 type Draft = {
   id: string; input: z.infer<typeof draftSchema>; quote: ReturnType<typeof quote>;
   source: 'Preorder' | 'App_Onsite'; payment_code: string; merchant_name: string;
-  proof_file: string | null; proof_uploaded_at: Date | null; order_id: string | null; created_at: Date;
+  proof_file: string | null; proof_uploaded_at: Date | null; order_id: string | null; created_at: Date; finance_event_id: string | null;
 };
 const expiresAt = (draft: Draft) => new Date(draft.created_at.getTime() + (draft.proof_file ? recovery : lifetime));
 function view(draft: Draft) {
-  return { id: draft.id, items: draft.quote.items, costs: draft.quote.costs, contact: draft.input.contact,
+  return { id: draft.id, items: draft.quote.items.map(({ financeParts, ...item }) => item), costs: draft.quote.costs, contact: draft.input.contact,
     note: draft.input.note, voucher: draft.input.voucher, qrisImage: draft.payment_code,
     merchantName: draft.merchant_name, proofUploaded: !!draft.proof_file, orderId: draft.order_id, expiresAt: expiresAt(draft).toISOString() };
 }
@@ -63,9 +64,9 @@ r.post('/', async (req, res) => {
     if (!event.qrisImage) throw new AppError('CONFLICT', 409, 'QRIS is not available yet. Do not make a payment.');
     const snapshot = quote(input.items, input.voucher, 'Pickup', catalog);
     if (snapshot.costs.total !== input.expectedTotal) throw new AppError('CONFLICT', 409, 'The total changed. Review the new price before paying.');
-    const { rows: [draft] } = await client.query<Draft>(`INSERT INTO checkout_drafts(id,owner,quote,input,source,payment_code,merchant_name)
-      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`, [input.requestKey, owner, JSON.stringify(snapshot), JSON.stringify(input),
-      event.period === 'Bazar_Open' ? 'App_Onsite' : 'Preorder', event.qrisImage, event.merchantName || 'Delisoy']);
+    const { rows: [draft] } = await client.query<Draft>(`INSERT INTO checkout_drafts(id,owner,quote,input,source,payment_code,merchant_name,finance_event_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`, [input.requestKey, owner, JSON.stringify(snapshot), JSON.stringify(input),
+      event.period === 'Bazar_Open' ? 'App_Onsite' : 'Preorder', event.qrisImage, event.merchantName || 'Delisoy', await activeFinanceEvent(client)]);
     return draft;
   }, 'READ COMMITTED');
   res.status(201).json({ data: view(draft) });
@@ -103,7 +104,7 @@ r.post('/:id/commit', async (req, res) => {
     requireFresh(draft);
     if (!draft.proof_file || !draft.proof_uploaded_at) throw new AppError('VALIDATION_ERROR', 400, 'Upload QRIS payment proof first.');
     // Use the amount and item snapshot that was shown before payment, even if the menu changes.
-    const placed = await insertOrder(client, draft.input, owner, draft.quote, draft.source, { proof: draft.proof_file, uploadedAt: draft.proof_uploaded_at });
+    const placed = await insertOrder(client, draft.input, owner, draft.quote, draft.source, { proof: draft.proof_file, uploadedAt: draft.proof_uploaded_at, eventId: draft.finance_event_id });
     await client.query('UPDATE checkout_drafts SET order_id=$2 WHERE id=$1', [draft.id, placed.id]);
     return placed;
   }, 'READ COMMITTED');

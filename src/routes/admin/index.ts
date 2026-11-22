@@ -14,12 +14,14 @@ import { AppError } from '../../lib/errors';
 import { readProof, removeProof } from '../../lib/proofs';
 import products from './products';
 import operations from './operations';
+import finance from './finance';
 import { adminCatalogImages } from '../catalog-images';
 
 const r = Router();
 r.use(requireAdmin);
 r.use('/catalog-images', adminCatalogImages);
 r.use(operations);
+r.use('/finance', finance);
 r.use('/products', products);
 r.get('/orders', async (req, res) => {
   const parsed = orderQuerySchema.safeParse(req.query);

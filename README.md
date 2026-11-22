@@ -102,6 +102,15 @@ Jalankan berurutan dan hentikan jika ada kegagalan. `db:check` hanya memeriksa k
 
 Migrasi mengubah struktur database. Buat backup sebelum menjalankannya pada database berisi data penting. File migrasi berada di `src/db/migrations/`; jalankan dari root project.
 
+### Financial analytics (migration 010)
+
+Apply migration `010_financial_analytics.sql` before deploying the matching API and Admin releases. The migration adds finance events, HPP versions, expenses, expense reviews and confirmed adjustment records; it also adds event, pickup and component snapshot fields without guessing values for old orders. `/api/admin/finance` and its settings and mutation routes require an authenticated admin. Financial records are not exposed through customer endpoints.
+
+- The default Admin view requests `mode=all` for a projection by order date (`Asia/Jakarta`), excluding cancelled orders and separating paid and pending order values. It uses locked HPP when available and otherwise estimates from verified selections and applicable or current approved costs. Legacy line amounts with no reliable split remain unallocated. Projections never write order snapshots. `mode=picked-up` (also the API default if omitted) reports paid pickups by pickup date. Gross sales use the recorded merchandise subtotal. Discounts and merchandise adjustments are allocated in whole IDR using largest remainders. Tax and packaging/delivery charges are displayed separately. Recording a refund does not initiate a transfer or reverse HPP for items already picked up.
+- Quote component prices are captured before menu changes can affect them. HPP is resolved from the latest applicable approved version and frozen at pickup. Bundled options are not charged twice. HPP approvals are append-only; requests store actor, effective date and evidence. Spreadsheet figures are reference suggestions, not automatically applied costs or catalog prices.
+- Historical orders keep their original amounts. Only evidence-backed pickup dates or event links may be attached later. Undated sales are excluded; dated lines without a snapshot appear as unallocated and their HPP and profit remain incomplete. Expenses use their recorded date; confirmed coverage applies to one exact date and event scope and is reset by expense edits. Inventory already consumed through HPP must not also be entered as an operating expense.
+- Migrate and seed a **fresh disposable local database** whose name includes a `test` segment, then run `pnpm run test:finance` with `TEST_DATABASE_URL` pointing to it. The finance fixture leaves records in that disposable database. Do not use production financial data for tests.
+
 ### 5. Buat akun admin
 
 Setelah migrasi berhasil dan variabel `ADMIN_*` terisi:

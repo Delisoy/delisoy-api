@@ -8,6 +8,7 @@ import { calculateSoyBeans } from '../lib/pricing';
 import { AppError } from '../lib/errors';
 import type { Order } from '../types/shop';
 import { createHash, randomUUID } from 'node:crypto';
+import { activeFinanceEvent, snapshotOrderCosts } from './finance';
 
 const statusSchema = z.enum(['AwaitingVerification', 'Confirmed', 'Preparing', 'Ready', 'Completed','Cancelled']);
 export const orderQuerySchema = z.object({
@@ -199,7 +200,7 @@ export async function insertOrder(
   owner: string,
   { items, costs }: Pick<ReturnType<typeof quote>, 'items' | 'costs'>,
   source: Order['source'],
-  options: { proof?: string; uploadedAt?: Date; paid?: boolean; requestHash?: string },
+  options: { proof?: string; uploadedAt?: Date; paid?: boolean; requestHash?: string; eventId?: string | null },
 ) {
     await client.query(
       'INSERT INTO customers(id) VALUES ($1) ON CONFLICT DO NOTHING',
@@ -232,14 +233,15 @@ export async function insertOrder(
     );
     await client.query(`UPDATE orders SET source=$2,request_key=$3,request_hash=$4,
       proof_file=$5,proof_uploaded_at=$6,status=$7,payment=$8,
-      paid_at=CASE WHEN $8='Paid' THEN now() END, paid_by=$9 WHERE id=$1`,
+      paid_at=CASE WHEN $8='Paid' THEN now() END, paid_by=$9, finance_event_id=$10 WHERE id=$1`,
       [id, source, input.requestKey, options.requestHash ?? null, options.proof ?? null, options.uploadedAt ?? null,
-        options.proof ? 'AwaitingVerification' : 'Confirmed', options.paid ? 'Paid' : 'Unpaid', options.paid ? owner.replace(/^walkin:/, '') : null]);
+        options.proof ? 'AwaitingVerification' : 'Confirmed', options.paid ? 'Paid' : 'Unpaid', options.paid ? owner.replace(/^walkin:/, '') : null,
+        options.eventId === undefined ? await activeFinanceEvent(client) : options.eventId]);
     if (options.paid) await client.query('INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)', [randomUUID(), owner.replace(/^walkin:/, ''), `${id}: QRIS payment verified at the booth.`]);
     for (const [position, item] of items.entries())
       await client.query(
-        `INSERT INTO order_items(id,order_id,position,product_id,name,image,summary,unit_price,quantity,selection)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        `INSERT INTO order_items(id,order_id,position,product_id,name,image,summary,unit_price,quantity,selection,finance_components)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [
           item.id,
           id,
@@ -251,6 +253,7 @@ export async function insertOrder(
           item.unitPrice,
           item.quantity,
           JSON.stringify(item.selection),
+          item.financeParts ? JSON.stringify(item.financeParts) : null,
         ],
       );
     return getOrder(id, owner, client);
@@ -294,10 +297,11 @@ export async function advanceOrder(
       throw new AppError('CONFLICT', 409, 'Verify QRIS payment before moving this order forward.');
     if (!target || (!cancel && target !== flow[order.status]))
       throw new AppError('CONFLICT', 409, 'Invalid order status transition.');
-    await client.query('UPDATE orders SET status = $2 WHERE id = $1', [
+    const { rows: [updated] } = await client.query("UPDATE orders SET status = $2, completed_at = CASE WHEN $2 = 'Completed' THEN clock_timestamp() ELSE completed_at END WHERE id = $1 RETURNING (completed_at AT TIME ZONE 'Asia/Jakarta')::date::text AS day", [
       id,
       target,
     ]);
+    if (target === 'Completed') await snapshotOrderCosts(client, id, updated.day);
     if (cancel && 'cancellationReason' in patch) {
       await client.query('UPDATE orders SET cancellation_reason=$2, status_before_cancellation=$3 WHERE id=$1', [id, patch.cancellationReason, order.status]);
       if (actor) await client.query('INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)',

@@ -1,5 +1,6 @@
 import type { Catalog } from '../db/catalog';
 import type { CartDraft, Product, Selection } from '../types/shop';
+import { priceParts, type Part } from './finance';
 
 export const MAX_BOWL_TOPPINGS = 4;
 
@@ -31,7 +32,7 @@ export function createCartItem(
   selection: Selection,
   catalog: Catalog,
   quantity = 1,
-): CartDraft {
+): CartDraft & { financeParts: Part[] } {
   const {
     products: allProducts,
     customization: { bowlBases, broths, toppings, sweetnessOptions },
@@ -96,17 +97,20 @@ export function createCartItem(
     toppings: [...selection.toppings].sort(),
     note: selection.note.trim(),
   };
+  const name = bowl ? 'Your Signature Soy Bowl' : product!.name;
+  const basePrice = bowl ? base!.price + broth!.price : product!.price + (base?.price ?? 0);
   return {
     productId,
-    name: bowl ? 'Your Signature Soy Bowl' : product!.name,
+    name,
     image: bowl ? base!.image : product!.image,
     quantity,
     selection: normalized,
-    unitPrice:
-      (bowl
-        ? base!.price + broth!.price
-        : product!.price + (base?.price ?? 0)) +
-      selectedToppings.reduce((s, c) => s + c.price, 0),
+    unitPrice: basePrice + selectedToppings.reduce((s, c) => s + c.price, 0),
+    financeParts: priceParts({ id: productId, name, price: basePrice }, selectedToppings, [
+      ...(base ? [{ kind: 'Base' as const, id: base.id, name: base.name, units: 1 }] : []),
+      ...(broth ? [{ kind: 'Broth' as const, id: broth.id, name: broth.name, units: 1 }] : []),
+      ...fillings.map(({ id, quantity }) => ({ kind: 'Filling' as const, id, name: group!.choices.find(choice => choice.id === id)!.name, units: quantity })),
+    ]),
     summary:
       [
         base?.name,
