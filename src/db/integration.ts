@@ -72,13 +72,14 @@ async function main() {
       ...bowlSelection, fillings: ['black-sesame', 'red-bean', 'peanut'].flatMap((id, i) => counts[i] ? [{ id, quantity: counts[i] }] : []),
     } });
     assert.equal(bowl.customization.includedFillings.mode, 'fixed');
-    assert.throws(() => quote([line([3, 0, 0])], false, 'Pickup', catalog), /fillings have changed/);
-    assert.throws(() => quote([{ ...line([1, 1, 1]), selection: { ...line([1, 1, 1]).selection, toppings: ['extra-peanut', 'extra-peanut'] } }], false, 'Pickup', catalog), /one portion per choice/);
-    const fixedOrder = await createOrder({ ...input, requestKey: randomUUID(), items: [{ ...line([]), quantity: 2 }] }, bowlCustomer);
-    const [savedBowl] = (await getOrder(fixedOrder.id, bowlCustomer)).items;
+    assert.throws(() => quote([line([3, 0, 0])], false, 'Pickup', catalog), /filling options have changed/);
+    assert.throws(() => quote([{ ...line([]), selection: { ...line([]).selection, toppings: ['extra-peanut', 'extra-peanut'] } }], false, 'Pickup', catalog), /one portion per choice/);
+    const randomOrder = await createOrder({ ...input, requestKey: randomUUID(), items: [{ ...line([]), quantity: 2 }] }, bowlCustomer);
+    const [savedBowl] = (await getOrder(randomOrder.id, bowlCustomer)).items;
     assert.equal(savedBowl.unitPrice, 40000);
     assert.equal(savedBowl.quantity, 2);
-    assert.deepEqual(savedBowl.selection.fillings?.map(({ id, quantity }) => [id, quantity * savedBowl.quantity]), [['black-sesame', 2], ['peanut', 2], ['red-bean', 2]]);
+    assert.equal(savedBowl.selection.fillings, undefined);
+    assert.equal(savedBowl.selection.unassignedFillings, 3);
     assert.equal(savedBowl.selection.toppings.length, 3);
     assert.equal((await createOrder(input,customer)).id,order.id);
     await assert.rejects(createOrder({...input,note:'Changed request'},customer));

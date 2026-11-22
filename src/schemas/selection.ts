@@ -8,6 +8,7 @@ export const selectionSchema = z.object({
     id: z.string().min(1).max(100),
     quantity: z.number().int().min(1).max(20),
   })).max(20).optional(),
+  unassignedFillings: z.number().int().min(1).max(20).optional(),
   temperature: z.enum(['Cold', 'Warm']).optional(),
   sweetness: z.number().optional(),
   ice: z.enum(['No ice','Less ice','Regular ice','Extra ice']).optional(),

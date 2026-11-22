@@ -360,7 +360,7 @@ components:
                 mode:
                   type: string
                   enum: [custom, fixed]
-                  description: Fixed is available for Tangyuan Bowl only and includes one of each of its three standard flavors. Unset uses customer selection.
+                  description: The legacy value fixed disables customer selection for Tangyuan Bowl. The kitchen picks fillings based on stock; orders record unassignedFillings rather than a flavor mix. Unset uses customer selection.
                 choices:
                   type: array
                   minItems: 1

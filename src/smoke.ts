@@ -87,14 +87,18 @@ async function main() {
   };
   const bowlCatalog = { ...catalog, products: [bowl] };
   const bowlLine = { productId: bowl.id, quantity: 2, selection: { kind: 'product' as const, toppings: [], note: '' } };
-  const [fixed] = quote([bowlLine], false, 'Pickup', bowlCatalog).items;
-  assert.equal(fixed.unitPrice * fixed.quantity, 50000);
-  assert.deepEqual(fixed.selection.fillings, mix);
-  assert.deepEqual(fixed.financeParts.filter(part => part.kind === 'Filling').map(part => part.units * fixed.quantity), [2, 2, 2]);
-  for (const fillings of [[{ id: 'black-sesame', quantity: 3 }], [mix[0], mix[0], mix[1]]]) {
-    assert.throws(() => quote([{ ...bowlLine, selection: { ...bowlLine.selection, fillings } }], false, 'Pickup', bowlCatalog), /have changed/);
+  const [random] = quote([bowlLine], false, 'Pickup', bowlCatalog).items;
+  assert.equal(random.unitPrice * random.quantity, 50000);
+  assert.equal(random.selection.fillings, undefined);
+  assert.equal(random.selection.unassignedFillings, 3);
+  assert.equal(random.financeParts.some(part => part.kind === 'Filling'), false);
+  assert.match(random.summary, /at random based on availability/);
+  for (const fillings of [[{ id: 'black-sesame', quantity: 3 }], mix]) {
+    assert.throws(() => quote([{ ...bowlLine, selection: { ...bowlLine.selection, fillings } }], false, 'Pickup', bowlCatalog), /filling options have changed/);
   }
+  assert.throws(() => quote([{ ...bowlLine, selection: { ...bowlLine.selection, unassignedFillings: 2 } }], false, 'Pickup', bowlCatalog), /have changed/);
   bowl.customization.includedFillings.mode = 'custom';
+  assert.throws(() => quote([{ ...bowlLine, selection: { ...bowlLine.selection, unassignedFillings: 3 } }], false, 'Pickup', bowlCatalog), /have changed/);
   for (const fillings of [undefined, [{ id: 'black-sesame', quantity: 2 }], [{ id: 'black-sesame', quantity: 4 }]]) {
     assert.throws(() => quote([{ ...bowlLine, selection: { ...bowlLine.selection, fillings } }], false, 'Pickup', bowlCatalog), /exactly 3/);
   }

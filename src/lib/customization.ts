@@ -1,7 +1,7 @@
 import type { Catalog } from '../db/catalog';
 import type { CartDraft, Product, Selection } from '../types/shop';
 import { priceParts, type Part } from './finance';
-import { tangyuanFillingIds } from './tangyuan';
+import { tangyuanFillingNotice } from './tangyuan';
 
 export const MAX_BOWL_TOPPINGS = 4;
 
@@ -63,15 +63,14 @@ export function createCartItem(
   if (!bowl && (product!.customization.broths?.length ? !broth : selection.brothId !== undefined))
     throw new Error('Choose one available broth.');
   const group = bowl ? undefined : product!.customization.includedFillings;
-  const requestedFillings = [...(selection.fillings ?? [])].sort((a, b) => a.id.localeCompare(b.id));
-  const fixedFillings = group?.mode === 'fixed' ? tangyuanFillingIds.map(id => ({ id, quantity: 1 })) : undefined;
-  if (fixedFillings && requestedFillings.length && (
-    requestedFillings.length !== fixedFillings.length ||
-    requestedFillings.some(({ id, quantity }, index) => id !== fixedFillings[index].id || quantity !== 1)
-  )) throw new Error('Tangyuan fillings have changed. Edit this bowl to review the fixed mix before ordering.');
-  const fillings = fixedFillings ?? requestedFillings;
+  const fillings = [...(selection.fillings ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+  const unassignedFillings = group?.mode === 'fixed' ? group.requiredTotal : undefined;
+  if ((unassignedFillings !== undefined && fillings.length > 0) ||
+      (selection.unassignedFillings !== undefined && selection.unassignedFillings !== unassignedFillings)) {
+    throw new Error('Tangyuan filling options have changed. Edit this bowl before ordering.');
+  }
   if (
-    group
+    group && unassignedFillings === undefined
       ? new Set(fillings.map((entry) => entry.id)).size !== fillings.length ||
         fillings.some(({ id, quantity }) => !group.choices.some((choice) => choice.id === id) || !Number.isInteger(quantity) || quantity < 1 || quantity > group.requiredTotal) ||
         fillings.reduce((sum, entry) => sum + entry.quantity, 0) !== group.requiredTotal
@@ -101,6 +100,7 @@ export function createCartItem(
   const normalized: Selection = {
     ...selection,
     fillings: fillings.length ? fillings : undefined,
+    unassignedFillings,
     toppings: [...selection.toppings].sort(),
     note: selection.note.trim(),
   };
@@ -127,7 +127,7 @@ export function createCartItem(
         selection.sweetness === undefined
           ? undefined
           : `${selection.sweetness}% sweetness`,
-        ...(group ? [`Included: ${fillings.map(({ id, quantity }) => `${quantity} × ${group.choices.find((choice) => choice.id === id)!.name}`).join(', ')}`] : []),
+        unassignedFillings ? tangyuanFillingNotice : group && `Included: ${fillings.map(({ id, quantity }) => `${quantity} × ${group.choices.find((choice) => choice.id === id)!.name}`).join(', ')}`,
         ...(selectedToppings.length ? [`Add-ons: ${selectedToppings.map((c) => c.portion ? `${c.name} (${c.portion})` : c.name).join(', ')}`] : []),
         normalized.note,
       ]

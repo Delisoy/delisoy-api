@@ -85,8 +85,8 @@ const productSchema = z
     if(defaultBrothId && !broths?.some((broth) => broth.id === defaultBrothId)) fail('customization', 'Choose an allowed default broth.');
     if (p.id === tangyuanId) {
       if (includedFillings?.requiredTotal !== 3) fail('customization', 'Tangyuan Bowl must include exactly 3 pieces.');
-      else if (!tangyuanFillingIds.every(id => includedFillings.choices.some(choice => choice.id === id))) fail('customization', 'Keep Black Sesame, Peanut, and Red Bean for the fixed Tangyuan mix.');
-    } else if (includedFillings?.mode === 'fixed') fail('customization', 'The fixed mix is only available for Tangyuan Bowl.');
+      else if (!tangyuanFillingIds.every(id => includedFillings.choices.some(choice => choice.id === id))) fail('customization', 'Keep Black Sesame, Peanut, and Red Bean for random filling selection.');
+    } else if (includedFillings?.mode === 'fixed') fail('customization', 'Random filling selection is only available for Tangyuan Bowl.');
   });
 
 const r = Router();

@@ -49,6 +49,7 @@ export interface Selection {
   baseId?: string;
   brothId?: string;
   fillings?: FillingSelection;
+  unassignedFillings?: number;
   temperature?: 'Cold' | 'Warm';
   sweetness?: number;
   ice?: IceLevel;
