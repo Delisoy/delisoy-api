@@ -71,14 +71,15 @@ async function main() {
     const line = (counts: number[]) => ({ productId: bowl.id, quantity: 1, selection: {
       ...bowlSelection, fillings: ['black-sesame', 'red-bean', 'peanut'].flatMap((id, i) => counts[i] ? [{ id, quantity: counts[i] }] : []),
     } });
-    for (const counts of [[3, 0, 0], [2, 1, 0], [1, 1, 1]]) assert.equal(quote([line(counts)], false, 'Pickup', catalog).items[0].unitPrice, 40000);
-    for (const counts of [[2, 0, 0], [2, 1, 1]]) assert.throws(() => quote([line(counts)], false, 'Pickup', catalog), /exactly 3/);
-    assert.throws(() => quote([{ ...line([3, 0, 0]), selection: { ...line([3, 0, 0]).selection, toppings: ['extra-peanut', 'extra-peanut'] } }], false, 'Pickup', catalog), /one portion per choice/);
-    const customOrder = await createOrder({ ...input, requestKey: randomUUID(), items: [line([3, 0, 0]), line([1, 1, 1])] }, bowlCustomer);
-    const savedBowls = (await getOrder(customOrder.id, bowlCustomer)).items;
-    assert.equal(savedBowls.length, 2);
-    assert.notDeepEqual(savedBowls[0].selection.fillings, savedBowls[1].selection.fillings);
-    assert.equal(savedBowls[1].selection.toppings.length, 3);
+    assert.equal(bowl.customization.includedFillings.mode, 'fixed');
+    assert.throws(() => quote([line([3, 0, 0])], false, 'Pickup', catalog), /fillings have changed/);
+    assert.throws(() => quote([{ ...line([1, 1, 1]), selection: { ...line([1, 1, 1]).selection, toppings: ['extra-peanut', 'extra-peanut'] } }], false, 'Pickup', catalog), /one portion per choice/);
+    const fixedOrder = await createOrder({ ...input, requestKey: randomUUID(), items: [{ ...line([]), quantity: 2 }] }, bowlCustomer);
+    const [savedBowl] = (await getOrder(fixedOrder.id, bowlCustomer)).items;
+    assert.equal(savedBowl.unitPrice, 40000);
+    assert.equal(savedBowl.quantity, 2);
+    assert.deepEqual(savedBowl.selection.fillings?.map(({ id, quantity }) => [id, quantity * savedBowl.quantity]), [['black-sesame', 2], ['peanut', 2], ['red-bean', 2]]);
+    assert.equal(savedBowl.selection.toppings.length, 3);
     assert.equal((await createOrder(input,customer)).id,order.id);
     await assert.rejects(createOrder({...input,note:'Changed request'},customer));
     await assert.rejects(

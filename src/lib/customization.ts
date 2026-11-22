@@ -1,6 +1,7 @@
 import type { Catalog } from '../db/catalog';
 import type { CartDraft, Product, Selection } from '../types/shop';
 import { priceParts, type Part } from './finance';
+import { tangyuanFillingIds } from './tangyuan';
 
 export const MAX_BOWL_TOPPINGS = 4;
 
@@ -62,7 +63,13 @@ export function createCartItem(
   if (!bowl && (product!.customization.broths?.length ? !broth : selection.brothId !== undefined))
     throw new Error('Choose one available broth.');
   const group = bowl ? undefined : product!.customization.includedFillings;
-  const fillings = [...(selection.fillings ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+  const requestedFillings = [...(selection.fillings ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+  const fixedFillings = group?.mode === 'fixed' ? tangyuanFillingIds.map(id => ({ id, quantity: 1 })) : undefined;
+  if (fixedFillings && requestedFillings.length && (
+    requestedFillings.length !== fixedFillings.length ||
+    requestedFillings.some(({ id, quantity }, index) => id !== fixedFillings[index].id || quantity !== 1)
+  )) throw new Error('Tangyuan fillings have changed. Edit this bowl to review the fixed mix before ordering.');
+  const fillings = fixedFillings ?? requestedFillings;
   if (
     group
       ? new Set(fillings.map((entry) => entry.id)).size !== fillings.length ||

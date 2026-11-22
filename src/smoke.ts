@@ -75,6 +75,30 @@ async function main() {
     quote([item], false, 'Pickup', changed).items[0].unitPrice,
     32000,
   );
+  const mix = ['black-sesame', 'peanut', 'red-bean'].map(id => ({ id, quantity: 1 }));
+  const bowl = {
+    ...catalog.products.find(product => product.id === item.productId)!,
+    id: 'tang-yuan-soy-bowl', price: 25000, customization: {
+      bases: [], toppings: [], includedFillings: {
+        label: 'Choose Tangyuan Fillings', requiredTotal: 3, mode: 'fixed' as 'fixed' | 'custom',
+        choices: mix.map(({ id }) => ({ id, name: id, description: '', price: 0 })),
+      },
+    },
+  };
+  const bowlCatalog = { ...catalog, products: [bowl] };
+  const bowlLine = { productId: bowl.id, quantity: 2, selection: { kind: 'product' as const, toppings: [], note: '' } };
+  const [fixed] = quote([bowlLine], false, 'Pickup', bowlCatalog).items;
+  assert.equal(fixed.unitPrice * fixed.quantity, 50000);
+  assert.deepEqual(fixed.selection.fillings, mix);
+  assert.deepEqual(fixed.financeParts.filter(part => part.kind === 'Filling').map(part => part.units * fixed.quantity), [2, 2, 2]);
+  for (const fillings of [[{ id: 'black-sesame', quantity: 3 }], [mix[0], mix[0], mix[1]]]) {
+    assert.throws(() => quote([{ ...bowlLine, selection: { ...bowlLine.selection, fillings } }], false, 'Pickup', bowlCatalog), /have changed/);
+  }
+  bowl.customization.includedFillings.mode = 'custom';
+  for (const fillings of [undefined, [{ id: 'black-sesame', quantity: 2 }], [{ id: 'black-sesame', quantity: 4 }]]) {
+    assert.throws(() => quote([{ ...bowlLine, selection: { ...bowlLine.selection, fillings } }], false, 'Pickup', bowlCatalog), /exactly 3/);
+  }
+  assert.deepEqual(quote([{ ...bowlLine, selection: { ...bowlLine.selection, fillings: [{ id: 'black-sesame', quantity: 3 }] } }], false, 'Pickup', bowlCatalog).items[0].selection.fillings, [{ id: 'black-sesame', quantity: 3 }]);
   const previousUrl = process.env.DATABASE_URL;
   delete process.env.DATABASE_URL;
   assert.throws(() => validateDatabaseConfig(), /DATABASE_URL/);

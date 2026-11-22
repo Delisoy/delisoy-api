@@ -11,7 +11,7 @@ export interface Choice {
   portion?: string;
 }
 
-export type FillingGroup = { label: string; requiredTotal: number; choices: Choice[] };
+export type FillingGroup = { label: string; requiredTotal: number; choices: Choice[]; mode?: 'custom' | 'fixed' };
 export type FillingSelection = { id: string; quantity: number }[];
 export type IceLevel = 'No ice' | 'Less ice' | 'Regular ice' | 'Extra ice';
 

@@ -72,6 +72,8 @@ Setelah autentikasi dipasang: anonim mendapat 401, user biasa pada admin mendapa
 
 POST/PUT produk menerima bentuk produk dari API ditambah `active` opsional (default true). Harga produk/pilihan maksimum Rp10.000.000; pilihan harus memiliki ID unik. Field tidak dikenal ditolak. PUT adalah penggantian penuh; kirim `active` saat mempertahankan status nonaktif. Kuah dan grup isian gratis disimpan per produk pada `customization`. Checkout menerima `selection.brothId`, `selection.fillings` berisi `{id, quantity}` dan `selection.toppings` berisi ID add-on unik; hitungan isian berlaku per item. Gambar opsi menyimpan path statis yang ada di kedua frontend atau path dari endpoint unggah, bukan data gambar di dalam JSON produk.
 
+Migrasi `012_fixed_tangyuan_fillings.sql` mengatur Tangyuan Bowl ke komposisi tetap tanpa mengubah pesanan atau sesi QRIS yang sudah tersimpan. Staf dapat mengubahnya kembali dari Products → Tangyuan Bowl → Customization. Jalankan migrasi bersama rilis API dan kedua aplikasi.
+
 ## Pemeriksaan
 
 ```sh

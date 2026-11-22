@@ -60,15 +60,16 @@ async function main() {
     const soyKey = costKey('Product', 'classic-soy-milk');
     const peanut = costKey('Add-on', 'extra-peanut');
     const fill = costKey('Filling', 'black-sesame', bowlId);
+    const recipe = [fill, costKey('Filling', 'peanut', bowlId), costKey('Filling', 'red-bean', bowlId)];
     const broth = costKey('Broth', 'soy-milk', bowlId);
-    for (const item of [hpp(bowlKey, yesterday, 15300, [fill, broth]), hpp(soyKey, yesterday, 9100), hpp(peanut, yesterday, 3000), hpp(costKey('Add-on', 'qq-ball'), yesterday, 1350)]) await request(staff, '/hpp', 201, 'POST', item);
+    for (const item of [hpp(bowlKey, yesterday, 15300, [...recipe, broth]), hpp(soyKey, yesterday, 9100), hpp(peanut, yesterday, 3000), hpp(costKey('Add-on', 'qq-ball'), yesterday, 1350)]) await request(staff, '/hpp', 201, 'POST', item);
     await request(staff, '/hpp', 409, 'POST', hpp(soyKey, yesterday, 1));
     await request(staff, '/hpp', 400, 'POST', hpp(soyKey, today, -1));
     const catalog = await loadCatalog();
     const bowl = catalog.products.find(x => x.id === bowlId)!;
     const soy = catalog.products.find(x => x.id === 'classic-soy-milk')!;
     const input = { requestKey: randomUUID(), voucher: false as const, note: '', contact: { name: 'Finance Fixture', phone: '081234567890', orderType: 'Pickup' as const, address: '' }, items: [
-      { productId: bowlId, quantity: 2, selection: { ...defaultSelection(bowl), brothId: 'soy-milk', fillings: [{ id: 'black-sesame', quantity: 3 }], toppings: ['extra-peanut', 'qq-ball'] } },
+      { productId: bowlId, quantity: 2, selection: { ...defaultSelection(bowl), brothId: 'soy-milk', toppings: ['extra-peanut', 'qq-ball'] } },
       { productId: soy.id, quantity: 1, selection: defaultSelection(soy) },
     ] };
     const order = await createOrder(input, customer);
@@ -108,7 +109,7 @@ async function main() {
     assert.equal((await request(staff, `${eventQuery}&mode=picked-up`, 200)).orders.total, 1);
     assert.deepEqual([report.summary.gross, report.summary.netRevenue, report.summary.hpp, report.summary.grossProfit], [83000, 83000, 48400, 34600]);
     assert.deepEqual([report.rows.find((r: { name: string }) => r.name === 'QQ Ball').units, report.summary.margin], [2, 41.69]);
-    await request(staff, '/hpp', 201, 'POST', hpp(bowlKey, today, 99000, [fill, broth]));
+    await request(staff, '/hpp', 201, 'POST', hpp(bowlKey, today, 99000, [...recipe, broth]));
     assert.equal((await request(staff, eventQuery, 200)).summary.hpp, 48400);
     const refund = { orderId: order.id, day: today, kind: 'Refund', merchandise: 5000, packaging: 0, tax: 0, delivery: 0, evidence: 'Fixture refund receipt' };
     await request(staff, '/adjustments', 201, 'POST', refund);
@@ -156,7 +157,7 @@ async function main() {
     assert(!costs.targets.some((x: { kind: string }) => ['Broth','Filling'].includes(x.kind)));
     const pricedBowl = costs.targets.find((x: { key: string }) => x.key === bowlKey);
     assert.equal(pricedBowl.price, 25000);
-    const editCost = { key: bowlKey, effectiveOn: today, amount: 16000, included: [fill,broth], expectedVersion: costs.revisions[bowlKey] };
+    const editCost = { key: bowlKey, effectiveOn: today, amount: 16000, included: [...recipe, broth], expectedVersion: costs.revisions[bowlKey] };
     await request(staff, '/hpp', 201, 'POST', editCost);
     await request(staff, '/hpp', 409, 'POST', editCost);
     const afterCost = await request(staff, '/settings', 200);

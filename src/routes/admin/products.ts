@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool, transaction } from '../../db/pool';
 import { productJson } from '../../db/catalog';
 import { AppError } from '../../lib/errors';
+import { tangyuanFillingIds, tangyuanId } from '../../lib/tangyuan';
 import { invalidateCatalog } from '../user/catalog';
 
 const price = z.number().int().min(0).max(10000000);
@@ -32,6 +33,7 @@ const fillingGroup = z.strictObject({
   label: z.string().trim().min(1).max(80),
   requiredTotal: z.number().int().min(1).max(20),
   choices: includedChoices.refine((choices) => choices.length >= 1 && choices.length <= 20, 'Choose between 1 and 20 fillings.'),
+  mode: z.enum(['custom', 'fixed']).optional(),
 });
 const productSchema = z
   .object({
@@ -81,7 +83,10 @@ const productSchema = z
     if(p.maxToppings!==undefined && p.maxToppings>p.customization.toppings.length)fail('maxToppings','Maximum exceeds available toppings.');
     const { broths, defaultBrothId, includedFillings } = p.customization;
     if(defaultBrothId && !broths?.some((broth) => broth.id === defaultBrothId)) fail('customization', 'Choose an allowed default broth.');
-    if(p.id === 'tang-yuan-soy-bowl' && p.category === 'Soy Desserts' && includedFillings?.requiredTotal !== 3) fail('customization', 'Tangyuan Bowl must include exactly 3 pieces.');
+    if (p.id === tangyuanId) {
+      if (includedFillings?.requiredTotal !== 3) fail('customization', 'Tangyuan Bowl must include exactly 3 pieces.');
+      else if (!tangyuanFillingIds.every(id => includedFillings.choices.some(choice => choice.id === id))) fail('customization', 'Keep Black Sesame, Peanut, and Red Bean for the fixed Tangyuan mix.');
+    } else if (includedFillings?.mode === 'fixed') fail('customization', 'The fixed mix is only available for Tangyuan Bowl.');
   });
 
 const r = Router();
