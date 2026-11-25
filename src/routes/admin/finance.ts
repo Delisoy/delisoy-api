@@ -55,16 +55,15 @@ r.get('/', async (req, res) => { res.set('Cache-Control', 'private, no-store').j
 r.get('/settings', async (_req, res) => {
   const data = await transaction(async db => {
     const entries = await targets(db);
-    const { rows: versions } = await db.query('SELECT id,cost_key AS key,effective_on::text AS "effectiveOn",amount,included,evidence,inactive,components FROM finance_hpp ORDER BY effective_on DESC,created_at DESC,id DESC');
-    const { rows: latest } = await db.query('SELECT DISTINCT ON (cost_key) cost_key AS key,id FROM finance_hpp ORDER BY cost_key,created_at DESC,id DESC');
+    const { rows: versions } = await db.query('SELECT id,cost_key AS key,amount,included,evidence,inactive,components FROM finance_hpp ORDER BY created_at DESC,id DESC');
     const { rows: events } = await db.query('SELECT id,name,event_date::text AS day,active FROM finance_events ORDER BY event_date DESC,id');
     const references = referenceRows.map(([name, amount, kind, id]) => ({ name, amount, key: entries.has(costKey(kind, id)) ? costKey(kind, id) : null }));
-    return { targets: [...entries.values()].filter(x => ['Product','Add-on'].includes(x.kind) && x.price !== undefined), versions, events, references, revisions: Object.fromEntries(latest.map(x => [x.key,x.id])) };
+    return { targets: [...entries.values()].filter(x => ['Product','Add-on'].includes(x.kind) && x.price !== undefined), versions, events, references, revisions: Object.fromEntries([...versions].reverse().map(x => [x.key,x.id])) };
   });
   res.json({ data });
 });
 r.post('/hpp', async (req, res) => {
-  const input = parse(z.strictObject({ key: text(1, 400), effectiveOn: date, amount: amount.max(100000000), included: z.array(text(1, 400)).max(100), evidence: ref.optional(), expectedVersion: uuid.nullable().optional() }), req.body);
+  const input = parse(z.strictObject({ key: text(1, 400), amount: amount.max(100000000), included: z.array(text(1, 400)).max(100), evidence: ref.optional(), expectedVersion: uuid.nullable().optional() }), req.body);
   const actor = res.locals.identity!.subject;
   const id = randomUUID();
   await transaction(async db => {
@@ -74,9 +73,8 @@ r.post('/hpp', async (req, res) => {
     if (input.expectedVersion !== undefined) {
       const { rows: [latest] } = await db.query('SELECT id FROM finance_hpp WHERE cost_key=$1 ORDER BY created_at DESC,id DESC LIMIT 1', [input.key]);
       if ((latest?.id ?? null) !== input.expectedVersion) throw conflict('HPP changed. Refresh the costs and try again.');
-    } else if ((await db.query('SELECT 1 FROM finance_hpp WHERE cost_key=$1 AND effective_on=$2', [input.key,input.effectiveOn])).rowCount) throw conflict('A version already exists on that date. Choose another effective date.');
-    const saved = await db.query('INSERT INTO finance_hpp(id,cost_key,effective_on,amount,included,evidence,actor,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())', [id, input.key, input.effectiveOn, input.amount, [...new Set(input.included)], input.evidence ?? 'Saved through Finance Master HPP', actor]);
-    if (!saved.rowCount) throw conflict('A version already exists on that date. Choose another effective date.');
+    }
+    await db.query('INSERT INTO finance_hpp(id,cost_key,effective_on,amount,included,evidence,actor,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())', [id, input.key, businessDay(), input.amount, [...new Set(input.included)], input.evidence ?? 'Saved through Finance Master HPP', actor]);
     await audit(db, actor, `Finance HPP version ${id} for ${item.name}`);
   }, 'READ COMMITTED');
   res.status(201).json({ data: { id } });

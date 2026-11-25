@@ -121,8 +121,9 @@ async function main() {
     const pickupHistory = (await pool.query('SELECT before_state,after_state FROM order_corrections WHERE order_id=$1', [pickedUp.id])).rows[0];
     assert.deepEqual(pickupHistory.before_state.item.finance_costs, lockedCosts);
     assert.deepEqual(pickupHistory.after_state.item.finance_costs, lockedCosts.filter(part => part.key === bowlKey));
+    await request(staff, '/finance/hpp', 201, 'POST', { key: bowlKey, amount: 16000, included: [] });
     const pickupReport = await request(staff, `/finance?from=${day}&to=${day}&event=${event}&mode=picked-up`, 200);
-    assert.deepEqual([pickupReport.summary.netRevenue, pickupReport.summary.hpp, pickupReport.summary.adjustments], [25000, 15300, 0]);
+    assert.deepEqual([pickupReport.summary.netRevenue, pickupReport.summary.hpp, pickupReport.summary.adjustments], [25000, 16000, 0]);
     assert.equal(pickupReport.rows.some((row: { kind: string }) => row.kind === 'Add-on'), false);
 
     for (const state of [{ status: 'Ready', paid: true }, { status: 'Cancelled', paid: true }, { status: 'Cancelled', paid: false }]) {
@@ -148,6 +149,7 @@ async function main() {
     server.close();
     await pool.query('DELETE FROM order_corrections WHERE order_id=ANY($1::text[])', [ids]);
     await pool.query('DELETE FROM audit_events WHERE actor=ANY($1::text[])', [accounts]);
+    await pool.query('DELETE FROM finance_hpp WHERE actor=ANY($1::text[])', [accounts]);
     await pool.query('DELETE FROM reward_grants WHERE order_id=ANY($1::text[])', [ids]);
     await pool.query('DELETE FROM order_items WHERE order_id=ANY($1::text[])', [ids]);
     await pool.query('DELETE FROM orders WHERE id=ANY($1::text[])', [ids]);

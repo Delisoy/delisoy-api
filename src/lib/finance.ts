@@ -71,7 +71,7 @@ export function allocate(amount: number, weights: number[]): number[] {
   return shares.map(row => row.share);
 }
 
-export function financialReport(query: FinanceQuery, sales: Sale[], adjustments: Adjustment[], expenses: Expense[], unresolved: { undated: number; paidCancellations: number; awaitingPickup: number; estimatedLines?: number }) {
+export function financialReport(query: FinanceQuery, sales: Sale[], adjustments: Adjustment[], expenses: Expense[], unresolved: { undated: number; paidCancellations: number; awaitingPickup: number }) {
   const projection = usesOrderDate(query.mode);
   const total = totals();
   const trend = new Map<string, Total>();

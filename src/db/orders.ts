@@ -297,11 +297,11 @@ export async function advanceOrder(
       throw new AppError('CONFLICT', 409, 'Verify QRIS payment before moving this order forward.');
     if (!target || (!cancel && target !== flow[order.status]))
       throw new AppError('CONFLICT', 409, 'Invalid order status transition.');
-    const { rows: [updated] } = await client.query("UPDATE orders SET status = $2, completed_at = CASE WHEN $2 = 'Completed' THEN clock_timestamp() ELSE completed_at END WHERE id = $1 RETURNING (completed_at AT TIME ZONE 'Asia/Jakarta')::date::text AS day", [
+    await client.query("UPDATE orders SET status = $2, completed_at = CASE WHEN $2 = 'Completed' THEN clock_timestamp() ELSE completed_at END WHERE id = $1", [
       id,
       target,
     ]);
-    if (target === 'Completed') await snapshotOrderCosts(client, id, updated.day);
+    if (target === 'Completed') await snapshotOrderCosts(client, id);
     if (cancel && 'cancellationReason' in patch) {
       await client.query('UPDATE orders SET cancellation_reason=$2, status_before_cancellation=$3 WHERE id=$1', [id, patch.cancellationReason, order.status]);
       if (actor) await client.query('INSERT INTO audit_events(id,actor,text) VALUES ($1,$2,$3)',
