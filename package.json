@@ -18,6 +18,7 @@
     "smoke": "pnpm run test",
     "test:db": "node --env-file-if-exists=.env --import tsx src/db/integration.ts",
     "test:finance": "node --import tsx src/db/finance-test.ts",
+    "test:order-correction": "node --import tsx src/db/order-corrections-test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

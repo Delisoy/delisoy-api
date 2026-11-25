@@ -74,6 +74,8 @@ POST/PUT produk menerima bentuk produk dari API ditambah `active` opsional (defa
 
 Migrasi `012_fixed_tangyuan_fillings.sql` menonaktifkan pemilihan isian secara default. Nilai katalog `fixed` dipertahankan untuk konfigurasi tersebut, tetapi pesanan baru memakai `selection.unassignedFillings` (jumlah per mangkuk); dapur memilih rasa sesuai stok. Pesanan dan sesi QRIS yang sudah tersimpan tidak diubah. Staf dapat mengaktifkan pilihan kembali dari Products → Tangyuan Bowl → Customization.
 
+Migrasi `013_order_corrections.sql` menambahkan riwayat koreksi add-on tanpa mengubah pesanan lama. Role runtime memerlukan `SELECT, INSERT` pada `order_corrections`. Jalankan migrasi sebelum deploy API yang menyediakan `/api/admin/orders/:id/correction`. Riwayat sebelum dan sesudah hanya tersedia untuk admin. Nominal QRIS dicocokkan admin secara manual; jangan catat refund jika uang sebesar selisih tidak pernah diterima.
+
 ## Pemeriksaan
 
 ```sh

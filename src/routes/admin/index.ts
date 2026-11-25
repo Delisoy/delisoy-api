@@ -16,6 +16,8 @@ import products from './products';
 import operations from './operations';
 import finance from './finance';
 import { adminCatalogImages } from '../catalog-images';
+import { correctOrder, orderCorrectionDetails } from '../../db/order-corrections';
+import { correctionInput } from '../../lib/order-correction';
 
 const r = Router();
 r.use(requireAdmin);
@@ -32,6 +34,14 @@ r.get('/orders', async (req, res) => {
 r.get('/orders/:id', async (req, res) =>
   res.json({ data: await getOrder(req.params.id) }),
 );
+r.get('/orders/:id/correction', async (req, res) => {
+  res.json({ data: await orderCorrectionDetails(req.params.id) });
+});
+r.patch('/orders/:id/correction', async (req, res) => {
+  const parsed = correctionInput.safeParse(req.body);
+  if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Choose add-ons and enter a reason of 3 to 200 characters.', parsed.error.issues);
+  res.json({ data: await correctOrder(req.params.id, parsed.data, res.locals.identity!.subject) });
+});
 r.get('/orders/:id/payment-proof', async (req, res) => {
   const proof = await readProof(await proofFile(String(req.params.id)));
   res.set({ 'Content-Type': proof.type, 'Cache-Control': 'private, no-store' });

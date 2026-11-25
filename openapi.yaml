@@ -252,6 +252,45 @@ paths:
         '401': { description: Authentication required }
         '403': { description: Admin required }
         '404': { description: Order not found }
+  /admin/orders/{id}/correction:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Get the current revision, eligible add-ons and edit history (admin only)
+      responses:
+        '200': { description: Original total, revision, eligible lines or reason blocked, and edit history }
+        '401': { description: Authentication required }
+        '403': { description: Admin required }
+        '404': { description: Order not found }
+    patch:
+      summary: Correct mistaken add-ons on one QRIS order line (admin only)
+      description: Uses stored line prices at any fulfillment stage. Preserves pickup timestamps, granted rewards and locked costs for retained components. When payment or proof is on record, staff must verify that the amount received equals the corrected total. This does not issue a refund or move money.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, itemId, addonIds, reason, qrisReceived]
+              properties:
+                revision: { type: string, pattern: '^[a-f0-9]{64}$' }
+                itemId: { type: string, format: uuid }
+                addonIds:
+                  type: array
+                  items: { type: string, minLength: 1, maxLength: 100 }
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                reason: { type: string, minLength: 3, maxLength: 200 }
+                qrisReceived: { type: integer, minimum: 0, maximum: 2147483647, nullable: true }
+      responses:
+        '200': { description: Corrected order }
+        '400': { description: Invalid correction or payment mismatch }
+        '401': { description: Authentication required }
+        '403': { description: Admin required }
+        '404': { description: Order not found }
+        '409': { description: Stale revision or ineligible order }
   /admin/products:
     get:
       summary: List active and inactive products (verified admin only)
