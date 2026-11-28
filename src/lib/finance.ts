@@ -28,8 +28,8 @@ export function applyCosts(parts: Part[], versions: Map<string, Cost>): Costed[]
   return parts.map(part => ({ ...part, cost: versions.get(part.key) ?? null, bundled: part.kind !== 'Product' && included.includes(part.key) }));
 }
 
-type SaleItem = { id: string; name: string; productId: string; quantity: number; unitPrice: number; parts: Costed[] | null; productCost?: Cost };
-export type Sale = { id: string; day: string | null; orderNumber?: string; orderDay?: string; customerName?: string; payment?: 'Paid' | 'Unpaid'; awaitingVerification?: boolean; gross: number; discount: number; packaging: number; tax: number; delivery: number; items: SaleItem[] };
+type SaleItem = { id: string; name: string; productId: string; summary?: string; quantity: number; unitPrice: number; parts: Costed[] | null; productCost?: Cost };
+export type Sale = { id: string; day: string | null; orderNumber?: string; orderDay?: string; customerName?: string; status?: string; payment?: 'Paid' | 'Unpaid'; awaitingVerification?: boolean; gross: number; discount: number; packaging: number; tax: number; delivery: number; items: SaleItem[] };
 
 export function legacyParts(item: SaleItem, rawSelection: unknown): Part[] | null {
   const parsed = selectionSchema.safeParse(rawSelection);
@@ -76,7 +76,7 @@ function detailLine(item: SaleItem, recognized: boolean) {
   const menu = item.parts?.find(part => part.kind === 'Product');
   const priceSplit = !!menu && !item.parts?.some(part => part.kind === 'Unallocated');
   return {
-    menu: item.name, quantity: recognized ? item.quantity : 0,
+    productId: item.productId, menu: item.name, variant: item.summary ?? '', quantity: recognized ? item.quantity : 0,
     addons: addons?.map(part => ({ name: part.name, unitsPerMenu: part.units, unitPrice: priceSplit ? part.unitPrice : null })) ?? null,
     menuUnitPrice: priceSplit ? menu.unitPrice : null, menuSales: priceSplit ? 0 : null, addonSales: priceSplit ? 0 : null,
     gross: 0, discount: 0, refund: 0, salesReduction: 0, knownHpp: 0, missingHpp: false,
@@ -84,7 +84,7 @@ function detailLine(item: SaleItem, recognized: boolean) {
 }
 
 type OrderDetail = Omit<ReturnType<typeof detailLine>, 'knownHpp' | 'missingHpp'> & {
-  orderId: string; orderNumber: string; orderDay: string; saleDay: string; customerName: string; payment: string;
+  orderId: string; orderNumber: string; orderDay: string; saleDay: string; customerName: string; payment: string; verified: boolean; status: string;
   activity: 'Sale' | 'Adjustment only'; netRevenue: number; hpp: number | null; grossProfit: number | null;
 };
 
@@ -112,7 +112,7 @@ export function financialReport(query: FinanceQuery, sales: Sale[], adjustments:
     const grouped = orderDetails && new Map<string, ReturnType<typeof detailLine>>();
     const detail = grouped && items.map(item => {
       const line = detailLine(item, recognized);
-      const key = item.parts ? JSON.stringify([item.productId, item.name, item.unitPrice, item.parts.map(p => [p.key, p.name, p.units, p.unitPrice]).sort()]) : item.id;
+      const key = item.parts ? JSON.stringify([item.productId, item.name, item.summary, item.unitPrice, item.parts.map(p => [p.key, p.name, p.units, p.unitPrice]).sort()]) : item.id;
       const existing = grouped.get(key);
       if (!existing) { grouped.set(key, line); return line; }
       existing.quantity += line.quantity;
@@ -188,7 +188,7 @@ export function financialReport(query: FinanceQuery, sales: Sale[], adjustments:
       if (!recognized && !line.refund && !line.salesReduction) continue;
       const netRevenue = line.gross - line.discount - line.refund - line.salesReduction;
       const hpp = missingHpp ? null : knownHpp;
-      orderDetails.push({ ...line, orderId: sale.id, orderNumber: sale.orderNumber ?? sale.id, orderDay: sale.orderDay ?? sale.day, saleDay: sale.day, customerName: sale.customerName ?? '', payment: sale.payment ?? '', activity: recognized ? 'Sale' : 'Adjustment only', netRevenue, hpp, grossProfit: hpp === null ? null : netRevenue - hpp });
+      orderDetails.push({ ...line, orderId: sale.id, orderNumber: sale.orderNumber ?? sale.id, orderDay: sale.orderDay ?? sale.day, saleDay: sale.day, customerName: sale.customerName ?? '', payment: sale.payment ?? '', verified: !pendingPayment, status: sale.status ?? '', activity: recognized ? 'Sale' : 'Adjustment only', netRevenue, hpp, grossProfit: hpp === null ? null : netRevenue - hpp });
     }
   }
   const byCategory = new Map<string, number>();
@@ -206,4 +206,25 @@ export function financialReport(query: FinanceQuery, sales: Sale[], adjustments:
     expenseBreakdown: [...byCategory].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name)),
     expenses, orderDetails, quality: { ...unresolved, legacyLines, unresolvedComponents: [...unresolvedComponents].map(([key, name]) => ({ key, name })), expensesConfirmed: false },
   };
+}
+
+export function menuStatement(lines: OrderDetail[], expenses: number) {
+  type Menu = { id: string; name: string; ordered: number; paid: number; revenue: number; hpp: number | null; pendingRevenue: number };
+  const menus = new Map<string, Menu>();
+  let netRevenue = 0, discounts = 0, refunds = 0, reductions = 0;
+  for (const line of lines) {
+    const row = menus.get(line.productId) ?? { id: line.productId, name: line.menu, ordered: 0, paid: 0, revenue: 0, hpp: 0, pendingRevenue: 0 };
+    menus.set(row.id, row);
+    row.ordered += line.quantity;
+    if (!line.verified) { row.pendingRevenue += line.netRevenue; continue; }
+    row.paid += line.quantity;
+    row.revenue += line.netRevenue;
+    row.hpp = row.hpp === null || line.hpp === null ? null : row.hpp + line.hpp;
+    netRevenue += line.netRevenue;
+    discounts += line.discount; refunds += line.refund; reductions += line.salesReduction;
+  }
+  const rows = [...menus.values()].map(row => ({ ...row, grossProfit: row.hpp === null ? null : row.revenue - row.hpp }));
+  const hpp = rows.some(row => row.hpp === null) ? null : rows.reduce((sum, row) => sum + (row.hpp ?? 0), 0);
+  const grossProfit = hpp === null ? null : netRevenue - hpp;
+  return { rows, netRevenue, discounts, refunds, reductions, hpp, grossProfit, expenses, netProfit: grossProfit === null ? null : grossProfit - expenses };
 }

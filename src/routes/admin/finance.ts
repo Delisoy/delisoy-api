@@ -52,6 +52,12 @@ const referenceRows = [
 ] as const;
 
 r.get('/', async (req, res) => { res.set('Cache-Control', 'private, no-store').json({ data: await loadFinancialReport(parse(financeQuery, req.query)) }); });
+r.get('/history', async (_req, res) => { res.set('Cache-Control', 'private, no-store').json({ data: await loadFinancialReport('history') }); });
+r.get('/history/order-details', async (req, res) => {
+  const { product } = parse(z.strictObject({ product: z.string().min(1).max(200).optional() }), req.query);
+  const { orderDetails } = await loadFinancialReport('history', true);
+  res.set('Cache-Control', 'private, no-store').json({ data: product ? orderDetails!.filter(line => line.productId === product) : orderDetails });
+});
 r.get('/order-details', async (req, res) => {
   const { orderDetails } = await loadFinancialReport(parse(financeQuery, req.query), true);
   res.set('Cache-Control', 'private, no-store').json({ data: orderDetails });

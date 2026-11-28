@@ -205,6 +205,19 @@ async function main() {
     const updatedProjection = await request(staff, verifiedQuery, 200);
     assert.equal(updatedProjection.summary.hpp, 50800);
     assert.equal(updatedProjection.summary.grossProfit, 32200);
+    const history = await request(staff, '/history', 200);
+    assert(!('orderDetails' in history));
+    const menuHistory = await detailReportForHistory(bowlId);
+    async function detailReportForHistory(product: string): Promise<Detail[]> { return request(staff, `/history/order-details?product=${product}`, 200); }
+    const menu = history.statement.rows.find((row: { id: string }) => row.id === bowlId);
+    assert(menuHistory.every(line => line.productId === bowlId));
+    assert.equal(menu.ordered, menuHistory.reduce((sum, line) => sum + line.quantity, 0));
+    const paidMenu = menuHistory.filter(line => line.verified);
+    assert.equal(menu.revenue, paidMenu.reduce((sum, line) => sum + line.netRevenue, 0));
+    assert.equal(menu.hpp, paidMenu.reduce((sum, line) => sum + line.hpp!, 0));
+    assert.equal(menu.grossProfit, menu.revenue - menu.hpp);
+    assert.equal(history.statement.netRevenue, history.orders.paidRevenue);
+    assert.equal(history.statement.netProfit, history.statement.netRevenue - history.statement.hpp - history.summary.expenses);
     assert.equal(updatedProjection.rows.find((x: { key: string }) => x.key === bowlKey).hpp, 32000);
     assert.equal(updatedProjection.rows.find((x: { kind: string }) => x.kind === 'Unallocated').hpp, 0);
     const oldDay = businessDay(new Date(Date.now() - 10 * 86400000));
