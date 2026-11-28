@@ -7,7 +7,7 @@ export const financeScope = z.strictObject({ from: z.iso.date(), to: z.iso.date(
 const validRange = ({ from, to }: z.infer<typeof financeScope>) => from <= to && Date.parse(to) - Date.parse(from) <= 366 * 86400000;
 const rangeError = 'Choose a range of at most 367 days.';
 export const expenseReviewQuery = financeScope.refine(validRange, rangeError);
-export const financeQuery = financeScope.extend({ mode: z.enum(['all', 'awaiting-verification', 'verified-awaiting-pickup', 'picked-up']).optional() }).refine(validRange, rangeError);
+export const financeQuery = financeScope.extend({ mode: z.enum(['all', 'awaiting-verification', 'verified-awaiting-pickup', 'picked-up']).optional(), source: z.enum(['Preorder', 'App_Onsite', 'Cashier']).optional() }).refine(validRange, rangeError);
 export type FinanceQuery = z.infer<typeof financeQuery>;
 export const usesOrderDate = (mode: FinanceQuery['mode']) => mode !== undefined && mode !== 'picked-up';
 export const costKey = (kind: string, id: string, product?: string) => JSON.stringify(product ? [kind, product, id] : [kind, id]);
@@ -28,8 +28,8 @@ export function applyCosts(parts: Part[], versions: Map<string, Cost>): Costed[]
   return parts.map(part => ({ ...part, cost: versions.get(part.key) ?? null, bundled: part.kind !== 'Product' && included.includes(part.key) }));
 }
 
-type SaleItem = { id: string; name: string; productId: string; quantity: number; unitPrice: number; parts: Costed[] | null };
-export type Sale = { id: string; day: string | null; payment?: 'Paid' | 'Unpaid'; gross: number; discount: number; packaging: number; tax: number; delivery: number; items: SaleItem[] };
+type SaleItem = { id: string; name: string; productId: string; quantity: number; unitPrice: number; parts: Costed[] | null; productCost?: Cost };
+export type Sale = { id: string; day: string | null; orderNumber?: string; orderDay?: string; customerName?: string; payment?: 'Paid' | 'Unpaid'; awaitingVerification?: boolean; gross: number; discount: number; packaging: number; tax: number; delivery: number; items: SaleItem[] };
 
 export function legacyParts(item: SaleItem, rawSelection: unknown): Part[] | null {
   const parsed = selectionSchema.safeParse(rawSelection);
@@ -50,7 +50,7 @@ export function legacyParts(item: SaleItem, rawSelection: unknown): Part[] | nul
     { key: costKey('Unallocated', productId), id: productId, name, kind: 'Unallocated', units: 1, unitPrice },
   ];
 }
-export type Adjustment = { orderId: string; day: string; merchandise: number; packaging: number; tax: number; delivery: number };
+export type Adjustment = { orderId: string; day: string; kind?: 'Refund' | 'Sales adjustment'; merchandise: number; packaging: number; tax: number; delivery: number };
 export type Expense = { id: string; day: string; eventId: string | null; category: string; description: string; amount: number; notes: string; revision: number };
 type Total = { gross: number; discounts: number; adjustments: number; packaging: number; tax: number; delivery: number; netRevenue: number; knownHpp: number; missingCosts: number; expenses: number };
 const totals = (): Total => ({ gross: 0, discounts: 0, adjustments: 0, packaging: 0, tax: 0, delivery: 0, netRevenue: 0, knownHpp: 0, missingCosts: 0, expenses: 0 });
@@ -71,14 +71,32 @@ export function allocate(amount: number, weights: number[]): number[] {
   return shares.map(row => row.share);
 }
 
-export function financialReport(query: FinanceQuery, sales: Sale[], adjustments: Adjustment[], expenses: Expense[], unresolved: { undated: number; paidCancellations: number; awaitingPickup: number }) {
+function detailLine(item: SaleItem, recognized: boolean) {
+  const addons = item.parts?.filter(part => part.kind === 'Add-on');
+  const menu = item.parts?.find(part => part.kind === 'Product');
+  const priceSplit = !!menu && !item.parts?.some(part => part.kind === 'Unallocated');
+  return {
+    menu: item.name, quantity: recognized ? item.quantity : 0,
+    addons: addons?.map(part => ({ name: part.name, unitsPerMenu: part.units, unitPrice: priceSplit ? part.unitPrice : null })) ?? null,
+    menuUnitPrice: priceSplit ? menu.unitPrice : null, menuSales: priceSplit ? 0 : null, addonSales: priceSplit ? 0 : null,
+    gross: 0, discount: 0, refund: 0, salesReduction: 0, knownHpp: 0, missingHpp: false,
+  };
+}
+
+type OrderDetail = Omit<ReturnType<typeof detailLine>, 'knownHpp' | 'missingHpp'> & {
+  orderId: string; orderNumber: string; orderDay: string; saleDay: string; customerName: string; payment: string;
+  activity: 'Sale' | 'Adjustment only'; netRevenue: number; hpp: number | null; grossProfit: number | null;
+};
+
+export function financialReport(query: FinanceQuery, sales: Sale[], adjustments: Adjustment[], expenses: Expense[], unresolved: { undated: number; paidCancellations: number; awaitingPickup: number }, includeOrderDetails = false) {
   const projection = usesOrderDate(query.mode);
   const total = totals();
   const trend = new Map<string, Total>();
-  const profit = new Map<string, { key: string; name: string; kind: string; units: number; netRevenue: number; knownHpp: number; missingCosts: number }>();
+  const profit = new Map<string, { key: string; name: string; kind: string; units: number; netRevenue: number; knownHpp: number; missingCosts: number; revenueIncomplete: boolean }>();
   const unresolvedComponents = new Map<string, string>();
   const inRange = (day: string) => day >= query.from && day <= query.to;
   const onDay = (day: string, fn: (v: Total) => void) => { const current = trend.get(day) ?? totals(); fn(current); fn(total); trend.set(day, current); };
+  const orderDetails: OrderDetail[] | undefined = includeOrderDetails ? [] : undefined;
   const byOrder = new Map<string, Adjustment[]>();
   for (const adjustment of adjustments) {
     const entries = byOrder.get(adjustment.orderId) ?? [];
@@ -89,42 +107,66 @@ export function financialReport(query: FinanceQuery, sales: Sale[], adjustments:
   for (const sale of sales) {
     if (!sale.day) continue;
     const recognized = inRange(sale.day);
-    const items = sale.items.length ? sale.items : [{ id: sale.id, name: 'Missing order lines', productId: 'missing-lines', quantity: 1, unitPrice: sale.gross, parts: null }];
-    const parts = items.flatMap(item => {
-      if (recognized && (!item.parts || item.parts.some(part => part.kind === 'Unallocated'))) legacyLines++;
-      const snapshot = item.parts ?? [{ key: costKey('Unallocated', item.productId), id: item.productId, name: item.name, kind: 'Unallocated' as const, unitPrice: item.unitPrice, units: 1, cost: null }];
+    const pendingPayment = sale.payment === 'Unpaid' || sale.awaitingVerification;
+    const items: SaleItem[] = sale.items.length ? sale.items : [{ id: sale.id, name: 'Missing order lines', productId: 'missing-lines', quantity: 0, unitPrice: sale.gross, parts: null }];
+    const grouped = orderDetails && new Map<string, ReturnType<typeof detailLine>>();
+    const detail = grouped && items.map(item => {
+      const line = detailLine(item, recognized);
+      const key = item.parts ? JSON.stringify([item.productId, item.name, item.unitPrice, item.parts.map(p => [p.key, p.name, p.units, p.unitPrice]).sort()]) : item.id;
+      const existing = grouped.get(key);
+      if (!existing) { grouped.set(key, line); return line; }
+      existing.quantity += line.quantity;
+      return existing;
+    });
+    const parts = items.flatMap((item, itemIndex) => {
+      // ponytail: without readable selections, report the known product cost and leave total HPP incomplete until the selections are verified.
+      const snapshot: Costed[] = item.parts ?? [
+        ...(sale.items.length ? [{ key: costKey('Product', item.productId), id: item.productId, name: item.name, kind: 'Product' as const, unitPrice: 0, units: 1, cost: item.productCost ?? null }] : []),
+        { key: costKey('Unallocated', item.productId), id: item.productId, name: item.name, kind: 'Unallocated', unitPrice: item.unitPrice, units: 1, cost: null },
+      ];
       const product = snapshot.find(p => p.kind === 'Product');
-      if (product && snapshot.some(p => p.kind === 'Unallocated')) {
-        const combined = snapshot.find(p => p.kind === 'Unallocated')!;
-        const related = snapshot.filter(p => p.kind !== 'Unallocated' && !p.bundled);
-        const missing = related.filter(p => p.cost === null);
-        if (recognized) for (const part of missing) unresolvedComponents.set(part.key, part.name);
-        return [{ ...combined, units: item.quantity, gross: item.unitPrice * item.quantity, hpp: related.reduce((acc, p) => acc + (p.cost?.amount ?? 0) * p.units * item.quantity, 0), missing: missing.length > 0 }];
-      }
+      const combined = snapshot.some(p => p.kind === 'Unallocated');
+      if (recognized && combined) legacyLines++;
       return snapshot.filter(p => p.kind === 'Product' || p.kind === 'Add-on' || p.kind === 'Unallocated').map(p => {
-        const related = p === product ? [p, ...snapshot.filter(p => ['Base', 'Broth', 'Filling'].includes(p.kind) && !p.bundled)] : p.bundled ? [] : [p];
+        const related = p === product ? [p, ...snapshot.filter(p => ['Base', 'Broth', 'Filling'].includes(p.kind) && !p.bundled)] : p.bundled || p.kind === 'Unallocated' ? [] : [p];
         const missing = related.filter(p => p.cost === null);
         if (recognized) for (const part of missing) unresolvedComponents.set(part.key, part.name);
-        return { ...p, units: p.units * item.quantity, gross: p.unitPrice * p.units * item.quantity, hpp: related.reduce((acc, p) => acc + (p.cost?.amount ?? 0) * p.units * item.quantity, 0), missing: missing.length > 0 };
+        return {
+          ...p, itemIndex, units: p.kind === 'Product' ? item.quantity : p.kind === 'Add-on' ? p.units * item.quantity : 0,
+          gross: p.unitPrice * p.units * (sale.items.length ? item.quantity : 1),
+          hpp: related.reduce((acc, part) => acc + (part.cost?.amount ?? 0) * part.units * item.quantity, 0),
+          missing: missing.length > 0 || (p.kind === 'Unallocated' && !item.parts),
+          revenueIncomplete: combined && p.kind !== 'Unallocated',
+        };
       });
     });
     const discounts = allocate(sale.discount, parts.map(p => p.gross));
     const balances = parts.map((part, i) => part.gross - discounts[i]);
     const rowFor = (part: typeof parts[number]) => {
-      const row = profit.get(part.key) ?? { key: part.key, name: part.name, kind: part.kind, units: 0, netRevenue: 0, knownHpp: 0, missingCosts: 0 };
+      const row = profit.get(part.key) ?? { key: part.key, name: part.name, kind: part.kind, units: 0, netRevenue: 0, knownHpp: 0, missingCosts: 0, revenueIncomplete: false };
       profit.set(part.key, row);
       return row;
     };
     if (recognized) {
       orders.total++;
-      if (sale.payment === 'Unpaid') { orders.pending++; orders.pendingRevenue += sale.gross - sale.discount; }
+      if (pendingPayment) { orders.pending++; orders.pendingRevenue += sale.gross - sale.discount; }
       else { orders.paid++; orders.paidRevenue += sale.gross - sale.discount; }
       onDay(sale.day, t => { t.gross += sale.gross; t.discounts += sale.discount; t.netRevenue += sale.gross - sale.discount; t.packaging += sale.packaging; t.tax += sale.tax; t.delivery += sale.delivery; });
       for (const [i, part] of parts.entries()) {
         const row = rowFor(part);
         row.netRevenue += balances[i]; row.units += part.units; row.knownHpp += part.hpp;
+        row.revenueIncomplete ||= part.revenueIncomplete;
         if (part.missing) row.missingCosts++;
         onDay(sale.day, t => { t.knownHpp += part.hpp; if (part.missing) t.missingCosts++; });
+        const line = detail?.[part.itemIndex];
+        if (line) {
+          line.gross += part.gross;
+          line.discount += discounts[i];
+          line.knownHpp += part.hpp;
+          line.missingHpp ||= part.missing;
+          if (part.kind === 'Product' && line.menuSales !== null) line.menuSales += part.gross;
+          if (part.kind === 'Add-on' && line.addonSales !== null) line.addonSales += part.gross;
+        }
       }
     }
     for (const adjustment of byOrder.get(sale.id) ?? []) {
@@ -132,10 +174,21 @@ export function financialReport(query: FinanceQuery, sales: Sale[], adjustments:
       const reductions = allocate(adjustment.merchandise, balances);
       balances.forEach((_, i) => { balances[i] -= reductions[i]; });
       if (!inRange(day)) continue;
-      if (sale.payment === 'Unpaid') orders.pendingRevenue -= adjustment.merchandise;
+      if (pendingPayment) orders.pendingRevenue -= adjustment.merchandise;
       else orders.paidRevenue -= adjustment.merchandise;
       onDay(day, t => { t.adjustments += adjustment.merchandise; t.netRevenue -= adjustment.merchandise; t.packaging -= adjustment.packaging; t.tax -= adjustment.tax; t.delivery -= adjustment.delivery; });
-      parts.forEach((part, i) => { if (reductions[i]) rowFor(part).netRevenue -= reductions[i]; });
+      parts.forEach((part, i) => {
+        if (!reductions[i]) return;
+        rowFor(part).netRevenue -= reductions[i];
+        const line = detail?.[part.itemIndex];
+        if (line) line[adjustment.kind === 'Refund' ? 'refund' : 'salesReduction'] += reductions[i];
+      });
+    }
+    if (orderDetails && grouped) for (const { knownHpp, missingHpp, ...line } of grouped.values()) {
+      if (!recognized && !line.refund && !line.salesReduction) continue;
+      const netRevenue = line.gross - line.discount - line.refund - line.salesReduction;
+      const hpp = missingHpp ? null : knownHpp;
+      orderDetails.push({ ...line, orderId: sale.id, orderNumber: sale.orderNumber ?? sale.id, orderDay: sale.orderDay ?? sale.day, saleDay: sale.day, customerName: sale.customerName ?? '', payment: sale.payment ?? '', activity: recognized ? 'Sale' : 'Adjustment only', netRevenue, hpp, grossProfit: hpp === null ? null : netRevenue - hpp });
     }
   }
   const byCategory = new Map<string, number>();
@@ -144,9 +197,13 @@ export function financialReport(query: FinanceQuery, sales: Sale[], adjustments:
   const headline = results(total);
   return {
     query, orders, summary: blocked ? { ...headline, grossProfit: null, netProfit: null, margin: null, hpp: null } : headline,
-    rows: [...profit.values()].map(row => { const hpp = row.missingCosts ? null : row.knownHpp; const grossProfit = hpp === null ? null : row.netRevenue - hpp; return { ...row, hpp, grossProfit, margin: margin(grossProfit, row.netRevenue) }; }),
+    rows: [...profit.values()].map(row => {
+      const hpp = row.missingCosts ? null : row.knownHpp;
+      const grossProfit = hpp === null || row.revenueIncomplete || row.kind === 'Unallocated' ? null : row.netRevenue - hpp;
+      return { ...row, hpp, grossProfit, margin: margin(grossProfit, row.netRevenue) };
+    }),
     trend: [...trend].sort(([a], [b]) => a.localeCompare(b)).map(([day, value]) => ({ day, ...results(value) })),
     expenseBreakdown: [...byCategory].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name)),
-    expenses, quality: { ...unresolved, legacyLines, unresolvedComponents: [...unresolvedComponents].map(([key, name]) => ({ key, name })), expensesConfirmed: false },
+    expenses, orderDetails, quality: { ...unresolved, legacyLines, unresolvedComponents: [...unresolvedComponents].map(([key, name]) => ({ key, name })), expensesConfirmed: false },
   };
 }

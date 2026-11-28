@@ -52,6 +52,10 @@ const referenceRows = [
 ] as const;
 
 r.get('/', async (req, res) => { res.set('Cache-Control', 'private, no-store').json({ data: await loadFinancialReport(parse(financeQuery, req.query)) }); });
+r.get('/order-details', async (req, res) => {
+  const { orderDetails } = await loadFinancialReport(parse(financeQuery, req.query), true);
+  res.set('Cache-Control', 'private, no-store').json({ data: orderDetails });
+});
 r.get('/settings', async (_req, res) => {
   const data = await transaction(async db => {
     const entries = await targets(db);
